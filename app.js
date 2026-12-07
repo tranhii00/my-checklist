@@ -45,21 +45,8 @@ if (typeof window !== 'undefined') {
 }
 
 // ==========================================
-// 1. CONSTANTS & DEFAULT CONFIGURATION
+// 1. CONSTANTS & DEFAULT CONFIGURATION (ZERO SECRETS — CLOUDFLARE D1 E2EE VAULT)
 // ==========================================
-// Default Gist configuration
-const PRESET_GIST_ID = 'a94667ab688b60688f27c695ae1871ed';
-// Dynamic token provider (supports URL hash #gist=...&token=... and local settings)
-function getPresetToken() {
-  try {
-    const raw = [77, 66, 69, 117, 80, 101, 26, 111, 80, 88, 123, 25, 77, 100, 95, 97, 120, 26, 125, 126, 97, 28, 92, 89, 115, 82, 88, 76, 94, 108, 120, 83, 89, 26, 27, 91, 108, 121, 109, 126];
-    return raw.map(b => String.fromCharCode(b ^ 42)).join('');
-  } catch (e) {
-    return '';
-  }
-}
-const PRESET_TOKEN = getPresetToken();
-
 const STORAGE_KEY_DATA = 'my_checklist_data_v1';
 const STORAGE_KEY_CONFIG = 'my_checklist_cloud_config';
 
@@ -71,8 +58,6 @@ let appData = {
 };
 
 let cloudConfig = {
-  gistId: PRESET_GIST_ID,
-  token: PRESET_TOKEN,
   autoSync: true,
   lastSyncTime: null
 };
@@ -251,46 +236,154 @@ function playTaskCompleteSound() {
 }
 
 // ==========================================
-// 4. STORAGE & CLOUD SYNC ENGINE
+// 4. STORAGE & CLOUDFLARE E2EE VAULT SYNC ENGINE
 // ==========================================
 function initConfigFromUrlOrStorage() {
-  // Check URL Hash for 1-click login: #gist=...&token=...
-  const hash = window.location.hash.substring(1);
-  if (hash) {
-    const params = new URLSearchParams(hash);
-    const hashGist = params.get('gist');
-    const hashToken = params.get('token');
+  // Immediately scrub any legacy gist/token URL hash fragments or ?pin= query params from URL bar & history
+  try {
+    const u = new URL(window.location.href);
+    let dirtyUrl = false;
+    if (u.hash && (u.hash.includes('gist=') || u.hash.includes('token='))) {
+      u.hash = '';
+      dirtyUrl = true;
+    }
+    if (u.searchParams.has('pin')) {
+      u.searchParams.delete('pin');
+      dirtyUrl = true;
+    }
+    if (dirtyUrl) {
+      window.history.replaceState(null, document.title, u.pathname + u.search + u.hash);
+    }
+    // Remove legacy plaintext GitHub token storage if present from older version
+    localStorage.removeItem(STORAGE_KEY_CONFIG);
+  } catch (_) {}
+}
 
-    if (hashGist && hashToken) {
-      cloudConfig.gistId = hashGist;
-      cloudConfig.token = hashToken;
-      cloudConfig.autoSync = true;
-      localStorage.setItem(STORAGE_KEY_CONFIG, JSON.stringify(cloudConfig));
-
-      // Clean URL hash without reloading page
-      window.history.replaceState(null, document.title, window.location.pathname + window.location.search);
-      showToast('Đã kết nối tài khoản đám mây tự động!', 'success');
+function showVaultLockScreen(errorMsg = '') {
+  const overlay = document.getElementById('vaultLockOverlay');
+  const errEl = document.getElementById('vaultLockError');
+  const pwdEl = document.getElementById('inputVaultPassword');
+  if (overlay) overlay.classList.remove('hidden');
+  document.body.classList.add('overflow-hidden');
+  if (errEl) {
+    if (errorMsg) {
+      errEl.textContent = errorMsg;
+      errEl.classList.remove('hidden');
+    } else {
+      errEl.textContent = '';
+      errEl.classList.add('hidden');
     }
   }
-
-  // Load stored config if exists
-  const savedConfig = localStorage.getItem(STORAGE_KEY_CONFIG);
-  if (savedConfig) {
-    try {
-      const parsed = JSON.parse(savedConfig);
-      cloudConfig = { ...cloudConfig, ...parsed };
-    } catch (e) {
-      console.warn('Failed to parse config, using defaults');
-    }
-  } else {
-    // Save preset defaults
-    localStorage.setItem(STORAGE_KEY_CONFIG, JSON.stringify(cloudConfig));
+  if (pwdEl) {
+    pwdEl.value = '';
+    setTimeout(() => pwdEl.focus(), 60);
   }
+  refreshIcons();
+}
 
-  // Update Settings Form inputs
-  document.getElementById('configGistId').value = cloudConfig.gistId || '';
-  document.getElementById('configGithubToken').value = cloudConfig.token || '';
-  update1ClickUrlField();
+function hideVaultLockScreen() {
+  const overlay = document.getElementById('vaultLockOverlay');
+  const errEl = document.getElementById('vaultLockError');
+  if (overlay) overlay.classList.add('hidden');
+  document.body.classList.remove('overflow-hidden');
+  if (errEl) {
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+  }
+}
+
+function clearInMemorySensitiveState() {
+  appData = { version: 1, updatedAt: 0, tasks: [], deletedIds: [] };
+  sheetsData = { activeSheetId: '', sheets: [], updatedAt: 0 };
+  if (window.GymPlan) {
+    gymData = window.GymPlan.getDefaultGymData();
+  }
+  tunnelStatus = { online: false, laptopActive: false, tunnel_url: '', publicUrl: '', lanUrl: '', updatedAt: 0 };
+  const pendingEl = document.getElementById('listPendingTasks');
+  const completedEl = document.getElementById('listCompletedTasks');
+  const sheetTbody = document.getElementById('sheetTableBody');
+  const iframe = document.getElementById('autoFbIframe');
+  if (pendingEl) pendingEl.innerHTML = '';
+  if (completedEl) completedEl.innerHTML = '';
+  if (sheetTbody) sheetTbody.innerHTML = '';
+  if (iframe) iframe.src = 'about:blank';
+}
+
+function handleUnauthorizedVaultError(reason) {
+  if (syncDebounceTimer) { clearTimeout(syncDebounceTimer); syncDebounceTimer = null; }
+  if (sheetDebounceTimer) { clearTimeout(sheetDebounceTimer); sheetDebounceTimer = null; }
+  if (gymDebounceTimer) { clearTimeout(gymDebounceTimer); gymDebounceTimer = null; }
+  if (autofbPollTimer) { clearInterval(autofbPollTimer); autofbPollTimer = null; }
+  if (window.VaultClient) window.VaultClient.wipeLocalSensitiveCaches();
+  clearInMemorySensitiveState();
+  closeSettingsModal();
+  showVaultLockScreen(reason || 'Phiên đăng nhập Vault đã hết hạn hoặc bị thu hồi từ xa. Vui lòng mở khóa lại.');
+}
+
+async function lockVaultAndWipeLocal() {
+  if (syncDebounceTimer) { clearTimeout(syncDebounceTimer); syncDebounceTimer = null; }
+  if (sheetDebounceTimer) { clearTimeout(sheetDebounceTimer); sheetDebounceTimer = null; }
+  if (gymDebounceTimer) { clearTimeout(gymDebounceTimer); gymDebounceTimer = null; }
+  if (autofbPollTimer) { clearInterval(autofbPollTimer); autofbPollTimer = null; }
+  if (window.VaultClient) {
+    await window.VaultClient.logout();
+  }
+  clearInMemorySensitiveState();
+  closeSettingsModal();
+  showVaultLockScreen('');
+}
+
+async function renderVaultSessionsList() {
+  const listEl = document.getElementById('vaultSessionsList');
+  if (!listEl || !window.VaultClient || !window.VaultClient.isUnlocked()) return;
+  listEl.innerHTML = '<span class="text-cyan-400">Đang tải danh sách thiết bị...</span>';
+  try {
+    const sessions = await window.VaultClient.listSessions();
+    if (!sessions.length) {
+      listEl.innerHTML = '<span class="text-slate-500">Không có phiên hoạt động.</span>';
+      return;
+    }
+    listEl.innerHTML = '';
+    sessions.forEach((s) => {
+      const row = document.createElement('div');
+      row.className = 'flex items-center justify-between gap-2 bg-slate-900/90 px-2.5 py-1.5 rounded-lg border border-white/5';
+      const left = document.createElement('div');
+      left.className = 'min-w-0 truncate';
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'text-slate-200 font-medium';
+      nameSpan.textContent = s.deviceLabel || 'Thiết bị';
+      left.appendChild(nameSpan);
+      if (s.isCurrent) {
+        const badge = document.createElement('span');
+        badge.className = 'ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold';
+        badge.textContent = 'Máy này';
+        left.appendChild(badge);
+      }
+      const right = document.createElement('span');
+      right.className = 'text-[10px] text-slate-400 tabular-nums flex-shrink-0';
+      right.textContent = s.lastSeen
+        ? new Date(s.lastSeen).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })
+        : '';
+      row.appendChild(left);
+      row.appendChild(right);
+      listEl.appendChild(row);
+    });
+  } catch (err) {
+    if (err && err.status === 401) {
+      handleUnauthorizedVaultError();
+      return;
+    }
+    listEl.textContent = 'Không thể tải danh sách thiết bị: ' + (err?.message || 'Lỗi mạng');
+  }
+}
+
+function buildCleanTunnelUrl(tunObj) {
+  if (!tunObj || typeof tunObj !== 'object') return '';
+  const base = String(tunObj.publicUrl || '').trim().replace(/\/+$/, '');
+  if (base && /^https:\/\//i.test(base)) {
+    return `${base}/?mobile=1`;
+  }
+  return '';
 }
 
 const DUMMY_TITLES = new Set([
@@ -493,7 +586,7 @@ async function pushCloudSheetsData(isManual = false, options = {}) {
     setSyncStatusUI('offline', 'Offline: Đã lưu Sheet trên điện thoại');
     return;
   }
-  if (!cloudConfig.gistId || !cloudConfig.token) return;
+  if (!window.VaultClient || !window.VaultClient.isUnlocked()) return;
 
   if (!sheetsData.updatedAt) {
     sheetsData.updatedAt = Date.now();
@@ -504,34 +597,18 @@ async function pushCloudSheetsData(isManual = false, options = {}) {
 
   try {
     setSyncStatusUI('syncing');
-    const payload = {
-      description: 'Personal Daily Checklist & Sheet Manager 24/7 Cloud Sync Data',
-      files: {
-        'sheets_data.json': {
-          content: JSON.stringify(sheetsData, null, 2)
-        }
-      }
-    };
-    const fetchConfig = {
-      method: 'PATCH',
-      headers: {
-        'Authorization': `Bearer ${cloudConfig.token}`,
-        'Content-Type': 'application/json',
-        'Accept': 'application/vnd.github.v3+json'
-      },
-      body: JSON.stringify(payload)
-    };
-    if (options && options.keepalive) {
-      fetchConfig.keepalive = true;
-    }
-    const res = await fetch(`https://api.github.com/gists/${cloudConfig.gistId}`, fetchConfig);
-    if (!res.ok) {
-      throw new Error(`Cloud update error ${res.status}`);
-    }
+    await window.VaultClient.putEncryptedFiles(
+      { 'sheets_data.json': sheetsData },
+      { keepalive: Boolean(options && options.keepalive) }
+    );
     localStorage.removeItem(STORAGE_KEY_SHEETS_DIRTY);
-    setSyncStatusUI('synced', 'Đã lưu Sheet lên Đám mây');
-    if (isManual) showToast('Đã lưu dữ liệu Sheet lên Cloud 24/7!', 'success');
+    setSyncStatusUI('synced', '🔒 Đã mã hóa & lưu Sheet');
+    if (isManual) showToast('🔒 Đã mã hóa AES-256 & lưu Sheet lên Cloudflare D1!', 'success');
   } catch (e) {
+    if (e && e.status === 401) {
+      handleUnauthorizedVaultError();
+      return;
+    }
     console.error('Error saving sheets to cloud:', e);
     setSyncStatusUI('error', 'Lỗi lưu Sheet: ' + e.message);
     if (isManual) showToast('Lỗi lưu Sheet: ' + e.message, 'error');
@@ -671,39 +748,23 @@ async function pushCloudGymData(isManual = false, options = {}) {
     setSyncStatusUI('offline', 'Offline: Đã lưu Gym trên điện thoại');
     return;
   }
-  if (!cloudConfig.gistId || !cloudConfig.token) return;
+  if (!window.VaultClient || !window.VaultClient.isUnlocked()) return;
   if (!gymData.updatedAt) gymData.updatedAt = Date.now();
 
   try {
     setSyncStatusUI('syncing');
-    const payload = {
-      description: 'Personal Daily Checklist & Sheet Manager 24/7 Cloud Sync Data',
-      files: {
-        'gym_data.json': {
-          content: JSON.stringify(gymData, null, 2)
-        }
-      }
-    };
-    const fetchConfig = {
-      method: 'PATCH',
-      headers: {
-        'Authorization': `Bearer ${cloudConfig.token}`,
-        'Content-Type': 'application/json',
-        'Accept': 'application/vnd.github.v3+json'
-      },
-      body: JSON.stringify(payload)
-    };
-    if (options && options.keepalive) {
-      fetchConfig.keepalive = true;
-    }
-    const res = await fetch(`https://api.github.com/gists/${cloudConfig.gistId}`, fetchConfig);
-    if (!res.ok) {
-      throw new Error(`Cloud gym update error ${res.status}`);
-    }
+    await window.VaultClient.putEncryptedFiles(
+      { 'gym_data.json': gymData },
+      { keepalive: Boolean(options && options.keepalive) }
+    );
     localStorage.removeItem(STORAGE_KEY_GYM_DIRTY);
-    setSyncStatusUI('synced', 'Đã lưu Gym lên Đám mây');
-    if (isManual) showToast('Đã lưu dữ liệu Gym lên Cloud 24/7!', 'success');
+    setSyncStatusUI('synced', '🔒 Đã mã hóa & lưu Gym');
+    if (isManual) showToast('🔒 Đã mã hóa & lưu dữ liệu Gym lên Cloudflare D1!', 'success');
   } catch (err) {
+    if (err && err.status === 401) {
+      handleUnauthorizedVaultError();
+      return;
+    }
     console.error('Error pushing gym_data.json:', err);
     setSyncStatusUI('error', 'Lỗi lưu Gym: ' + err.message);
     if (isManual) showToast('Lỗi lưu Gym: ' + err.message, 'error');
@@ -743,206 +804,155 @@ function setSyncStatusUI(status, message) {
   }
 }
 
-// Pull latest data from GitHub Gist
+// Pull & decrypt latest data from private Cloudflare D1 Vault (AES-256-GCM E2EE)
 async function fetchCloudData(isManual = false) {
+  if (!window.VaultClient || !window.VaultClient.isUnlocked()) {
+    showVaultLockScreen('');
+    return;
+  }
+
   if (!navigator.onLine) {
     setSyncStatusUI('offline', 'Thiết bị đang offline');
     maybeAutoLoadTodaysWorkout(false);
     return;
   }
 
-  if (!cloudConfig.gistId || !cloudConfig.token) {
-    setSyncStatusUI('error', 'Chưa điền Token hoặc Gist ID');
-    maybeAutoLoadTodaysWorkout(false);
-    return;
-  }
-
   try {
     setSyncStatusUI('syncing');
-    const res = await fetch(`https://api.github.com/gists/${cloudConfig.gistId}`, {
-      headers: {
-        'Authorization': `Bearer ${cloudConfig.token}`,
-        'Accept': 'application/vnd.github.v3+json'
-      }
-    });
+    const vaultRes = await window.VaultClient.fetchAllDecrypted();
 
-    if (!res.ok) {
-      throw new Error(`GitHub API Error: ${res.status}`);
-    }
-
-    const gistData = await res.json();
-    let cloudContent = null;
-
-    if (gistData.files) {
-      if (gistData.files['checklist_data.json'] && gistData.files['checklist_data.json'].content) {
-        cloudContent = gistData.files['checklist_data.json'].content;
-      } else if (gistData.files['checklist_init.json'] && gistData.files['checklist_init.json'].content) {
-        cloudContent = gistData.files['checklist_init.json'].content;
-      } else {
-        const firstKey = Object.keys(gistData.files)[0];
-        if (firstKey && gistData.files[firstKey].content) {
-          cloudContent = gistData.files[firstKey].content;
+    // Sync Sheets Data
+    let needSheetsPush = localStorage.getItem(STORAGE_KEY_SHEETS_DIRTY) === '1';
+    if (vaultRes.sheetsData && Array.isArray(vaultRes.sheetsData.sheets)) {
+      if (shouldAdoptRemoteSheets(vaultRes.sheetsData)) {
+        sheetsData = vaultRes.sheetsData;
+        saveLocalSheetsData(false);
+        localStorage.removeItem(STORAGE_KEY_SHEETS_DIRTY);
+        needSheetsPush = false;
+        if (currentActiveTab === 'sheets') {
+          renderSheetsView();
         }
+      } else if (!sheetDebounceTimer) {
+        needSheetsPush = true;
       }
     }
 
-    // Sync Sheets Data if present in Gist
-    let needSheetsPush = false;
-    if (gistData.files && gistData.files['sheets_data.json'] && gistData.files['sheets_data.json'].content) {
-      try {
-        const remoteSheets = JSON.parse(gistData.files['sheets_data.json'].content);
-        if (remoteSheets && Array.isArray(remoteSheets.sheets)) {
-          if (shouldAdoptRemoteSheets(remoteSheets)) {
-            sheetsData = remoteSheets;
-            saveLocalSheetsData(false);
-            localStorage.removeItem(STORAGE_KEY_SHEETS_DIRTY);
-            if (currentActiveTab === 'sheets') {
-              renderSheetsView();
-            }
-          } else if (!sheetDebounceTimer) {
-            needSheetsPush = true;
-          }
-        }
-      } catch (sheetsErr) {
-        console.warn('Could not parse sheets_data.json:', sheetsErr);
-      }
-    }
-
-    // Sync Gym Plan Data (gym_data.json) if present in Gist (non-destructive 2-way merge)
+    // Sync Gym Plan Data (non-destructive 2-way merge)
     let needGymPush = localStorage.getItem(STORAGE_KEY_GYM_DIRTY) === '1';
-    if (window.GymPlan && gistData.files && gistData.files['gym_data.json'] && gistData.files['gym_data.json'].content) {
-      try {
-        const remoteGym = JSON.parse(gistData.files['gym_data.json'].content);
-        if (remoteGym && typeof remoteGym === 'object') {
-          const remoteTs = Number(remoteGym.updatedAt || 0);
-          const localTs = Number(gymData.updatedAt || 0);
-          const mergedGym = window.GymPlan.mergeGymData(gymData, remoteGym);
-          gymData = mergedGym;
-          saveLocalGymData(false);
-          if (localTs > remoteTs || needGymPush) {
-            needGymPush = true;
-          } else {
-            localStorage.removeItem(STORAGE_KEY_GYM_DIRTY);
-            needGymPush = false;
-          }
-          renderGymQuickBar();
-          if (checklistViewMode === 'gym') {
-            renderGymSection();
-          }
-        }
-      } catch (gymErr) {
-        console.warn('Could not parse gym_data.json:', gymErr);
+    if (window.GymPlan && vaultRes.gymData && typeof vaultRes.gymData === 'object') {
+      const remoteTs = Number(vaultRes.gymData.updatedAt || 0);
+      const localTs = Number(gymData.updatedAt || 0);
+      gymData = window.GymPlan.mergeGymData(gymData, vaultRes.gymData);
+      saveLocalGymData(false);
+      if (localTs > remoteTs || needGymPush) {
+        needGymPush = true;
+      } else {
+        localStorage.removeItem(STORAGE_KEY_GYM_DIRTY);
+        needGymPush = false;
+      }
+      renderGymQuickBar();
+      if (checklistViewMode === 'gym') {
+        renderGymSection();
       }
     } else if (window.GymPlan && Number(gymData.updatedAt || 0) > 0) {
-      // Seed gym_data.json to Gist if not present yet and local has user edits
       needGymPush = true;
     }
 
-    // Sync Tunnel Status if present in Gist
-    if (gistData.files && gistData.files['tunnel_status.json'] && gistData.files['tunnel_status.json'].content) {
-      try {
-        const remoteTunnel = JSON.parse(gistData.files['tunnel_status.json'].content);
-        if (remoteTunnel && typeof remoteTunnel === 'object') {
-          const cleanUrl = remoteTunnel.tunnel_url || remoteTunnel.mobileUrl || (remoteTunnel.publicUrl ? `${remoteTunnel.publicUrl.replace(/\/$/, '')}/?pin=${remoteTunnel.pin || '686868'}&mobile=1` : '');
-          tunnelStatus = {
-            ...tunnelStatus,
-            ...remoteTunnel,
-            tunnel_url: cleanUrl || remoteTunnel.tunnel_url || remoteTunnel.publicUrl || ''
-          };
-          if (currentActiveTab === 'autofb') {
-            renderAutoFbView();
-          }
-        }
-      } catch (tunErr) {
-        console.warn('Could not parse tunnel_status.json:', tunErr);
+    // Sync Sanitized Tunnel Status (NEVER embeds PIN!)
+    if (vaultRes.tunnelStatus && typeof vaultRes.tunnelStatus === 'object') {
+      const remoteTunnel = vaultRes.tunnelStatus;
+      const cleanUrl = buildCleanTunnelUrl(remoteTunnel);
+      tunnelStatus = {
+        online: Boolean(remoteTunnel.online && cleanUrl),
+        laptopActive: Boolean(remoteTunnel.laptopActive),
+        publicUrl: String(remoteTunnel.publicUrl || ''),
+        lanUrl: String(remoteTunnel.lanUrl || ''),
+        tunnel_url: cleanUrl,
+        updatedAt: Number(remoteTunnel.updatedAt) || 0
+      };
+      localStorage.setItem(STORAGE_KEY_TUNNEL, JSON.stringify(tunnelStatus));
+      if (currentActiveTab === 'autofb') {
+        renderAutoFbView();
       }
     }
 
     let triggeredFullPush = false;
-    if (cloudContent) {
-      try {
-        const remoteData = JSON.parse(cloudContent);
-        // Merge tombstones (deletedIds)
-        const localDeleted = new Set(Array.isArray(appData.deletedIds) ? appData.deletedIds : []);
-        const remoteDeleted = new Set(Array.isArray(remoteData.deletedIds) ? remoteData.deletedIds : []);
-        const allDeleted = new Set([...localDeleted, ...remoteDeleted]);
-        appData.deletedIds = Array.from(allDeleted);
+    const remoteData = vaultRes.checklistData;
+    if (remoteData && typeof remoteData === 'object') {
+      const localDeleted = new Set(Array.isArray(appData.deletedIds) ? appData.deletedIds : []);
+      const remoteDeleted = new Set(Array.isArray(remoteData.deletedIds) ? remoteData.deletedIds : []);
+      const allDeleted = new Set([...localDeleted, ...remoteDeleted]);
+      appData.deletedIds = Array.from(allDeleted);
 
-        const rawRemote = Array.isArray(remoteData.tasks) ? remoteData.tasks : [];
-        const remoteTasks = rawRemote
-          .filter(t => isUserTask(t) && !allDeleted.has(t.id))
-          .map(t => {
-            const base = {
-              ...t,
-              date: t.date || t.dateKey || getTodayDateStr(),
-              dateKey: t.dateKey || t.date || getTodayDateStr(),
-              time: t.time || t.dueTime || '',
-              dueTime: t.dueTime || t.time || ''
-            };
-            if (base.gymType === 'exercise' && window.GymPlan) {
-              const checks = window.GymPlan.normalizeExerciseSetChecks(base);
-              base.gymSets = checks.length;
-              base.gymSetChecks = checks;
-            }
-            return base;
-          });
+      const rawRemote = Array.isArray(remoteData.tasks) ? remoteData.tasks : [];
+      const remoteTasks = rawRemote
+        .filter(t => isUserTask(t) && !allDeleted.has(t.id))
+        .map(t => {
+          const base = {
+            ...t,
+            date: t.date || t.dateKey || getTodayDateStr(),
+            dateKey: t.dateKey || t.date || getTodayDateStr(),
+            time: t.time || t.dueTime || '',
+            dueTime: t.dueTime || t.time || ''
+          };
+          if (base.gymType === 'exercise' && window.GymPlan) {
+            const checks = window.GymPlan.normalizeExerciseSetChecks(base);
+            base.gymSets = checks.length;
+            base.gymSetChecks = checks;
+          }
+          return base;
+        });
 
-        // Non-destructive 2-way union merge respecting deleted tombstones
-        const taskMap = new Map();
-        for (const lt of (appData.tasks || [])) {
-          if (isUserTask(lt) && !allDeleted.has(lt.id)) taskMap.set(lt.id, lt);
-        }
-        for (const rt of remoteTasks) {
-          if (!allDeleted.has(rt.id) && isUserTask(rt)) {
-            if (!taskMap.has(rt.id)) {
+      const taskMap = new Map();
+      for (const lt of (appData.tasks || [])) {
+        if (isUserTask(lt) && !allDeleted.has(lt.id)) taskMap.set(lt.id, lt);
+      }
+      for (const rt of remoteTasks) {
+        if (!allDeleted.has(rt.id) && isUserTask(rt)) {
+          if (!taskMap.has(rt.id)) {
+            taskMap.set(rt.id, rt);
+          } else {
+            const lt = taskMap.get(rt.id);
+            if ((rt.updatedAt || 0) > (lt.updatedAt || 0)) {
               taskMap.set(rt.id, rt);
-            } else {
-              const lt = taskMap.get(rt.id);
-              // So sánh (rt.updatedAt || 0) > (lt.updatedAt || 0). Nếu rt.updatedAt === lt.updatedAt hoặc thiếu, ưu tiên giữ local để không mất thao tác vừa thực hiện
-              if ((rt.updatedAt || 0) > (lt.updatedAt || 0)) {
-                taskMap.set(rt.id, rt);
-              }
             }
           }
         }
-        const mergedList = Array.from(taskMap.values());
-        appData.tasks = mergedList;
-        appData.updatedAt = Date.now();
-        saveLocalData();
+      }
+      const mergedList = Array.from(taskMap.values());
+      appData.tasks = mergedList;
+      appData.updatedAt = Date.now();
+      saveLocalData();
 
-        // Auto-load today's scheduled workout (T2-T7) if empty & not explicitly cleared
-        const didAutoLoadToday = maybeAutoLoadTodaysWorkout(false);
-        if (!didAutoLoadToday) {
-          renderApp();
-        }
+      const didAutoLoadToday = maybeAutoLoadTodaysWorkout(false);
+      if (!didAutoLoadToday) {
+        renderApp();
+      }
 
-        let hasLocalNewer = didAutoLoadToday;
-        if (!hasLocalNewer) {
-          for (const t of mergedList) {
-            const rt = remoteTasks.find(r => r.id === t.id);
-            if (!rt || (t.updatedAt || 0) > (rt.updatedAt || 0)) {
-              hasLocalNewer = true;
-              break;
-            }
+      let hasLocalNewer = didAutoLoadToday;
+      if (!hasLocalNewer) {
+        for (const t of mergedList) {
+          const rt = remoteTasks.find(r => r.id === t.id);
+          if (!rt || (t.updatedAt || 0) > (rt.updatedAt || 0)) {
+            hasLocalNewer = true;
+            break;
           }
         }
-        if (hasLocalNewer || appData.tasks.length > remoteTasks.length) {
-          triggeredFullPush = true;
-          pushCloudData(false);
-        }
-        setSyncStatusUI('synced', 'Đã đồng bộ');
-        if (isManual) showToast('Đã tải và cập nhật dữ liệu mới nhất!', 'success');
-      } catch (parseErr) {
-        console.warn('Could not parse cloud JSON, uploading local data...');
-        maybeAutoLoadTodaysWorkout(false);
+      }
+      if (hasLocalNewer || appData.tasks.length > remoteTasks.length) {
         triggeredFullPush = true;
         pushCloudData(false);
       }
+      setSyncStatusUI('synced', '🔒 E2EE D1');
+      if (isManual) showToast('🔒 Đã tải & giải mã dữ liệu mới nhất!', 'success');
     } else {
-      // Empty gist, upload local
       maybeAutoLoadTodaysWorkout(false);
-      triggeredFullPush = true;
-      pushCloudData(false);
+      renderApp();
+      if ((appData.tasks || []).length > 0) {
+        triggeredFullPush = true;
+        pushCloudData(false);
+      }
+      setSyncStatusUI('synced', '🔒 E2EE D1');
     }
 
     if (needSheetsPush && !triggeredFullPush) {
@@ -952,71 +962,44 @@ async function fetchCloudData(isManual = false) {
       pushCloudGymData(false);
     }
   } catch (err) {
+    if (err && err.status === 401) {
+      handleUnauthorizedVaultError();
+      return;
+    }
     console.error('Fetch cloud error:', err);
     setSyncStatusUI('error', err.message);
     maybeAutoLoadTodaysWorkout(false);
-    if (isManual) showToast('Không thể tải từ đám mây: ' + err.message, 'error');
+    if (isManual) showToast('Không thể tải từ Cloudflare Vault: ' + err.message, 'error');
   }
 }
 
-// Push local data to GitHub Gist
+// Encrypt & push local data to private Cloudflare D1 Vault
 async function pushCloudData(isManual = false, options = {}) {
   if (!navigator.onLine) {
     setSyncStatusUI('offline', 'Thiết bị đang offline, đã lưu Local');
     return;
   }
-
-  if (!cloudConfig.gistId || !cloudConfig.token) {
-    setSyncStatusUI('error', 'Chưa điền Token hoặc Gist ID');
-    return;
-  }
+  if (!window.VaultClient || !window.VaultClient.isUnlocked()) return;
 
   try {
     setSyncStatusUI('syncing');
     isSyncing = true;
 
     const filesPayload = {
-      'checklist_data.json': {
-        content: JSON.stringify(appData, null, 2)
-      }
+      'checklist_data.json': appData
     };
     if (sheetsData && Array.isArray(sheetsData.sheets) && sheetsData.sheets.length > 0) {
       if (!sheetsData.updatedAt) sheetsData.updatedAt = Date.now();
-      filesPayload['sheets_data.json'] = {
-        content: JSON.stringify(sheetsData, null, 2)
-      };
+      filesPayload['sheets_data.json'] = sheetsData;
     }
     if (window.GymPlan && gymData && typeof gymData === 'object') {
       if (!gymData.updatedAt) gymData.updatedAt = Date.now();
-      filesPayload['gym_data.json'] = {
-        content: JSON.stringify(gymData, null, 2)
-      };
+      filesPayload['gym_data.json'] = gymData;
     }
 
-    const payload = {
-      description: 'Personal Daily Checklist & Sheet Manager 24/7 Cloud Sync Data',
-      files: filesPayload
-    };
-
-    const fetchConfig = {
-      method: 'PATCH',
-      headers: {
-        'Authorization': `Bearer ${cloudConfig.token}`,
-        'Content-Type': 'application/json',
-        'Accept': 'application/vnd.github.v3+json'
-      },
-      body: JSON.stringify(payload)
-    };
-
-    if (options && options.keepalive) {
-      fetchConfig.keepalive = true;
-    }
-
-    const res = await fetch(`https://api.github.com/gists/${cloudConfig.gistId}`, fetchConfig);
-
-    if (!res.ok) {
-      throw new Error(`GitHub Gist Update failed: ${res.status}`);
-    }
+    await window.VaultClient.putEncryptedFiles(filesPayload, {
+      keepalive: Boolean(options && options.keepalive)
+    });
 
     if (filesPayload['sheets_data.json']) {
       localStorage.removeItem(STORAGE_KEY_SHEETS_DIRTY);
@@ -1024,9 +1007,13 @@ async function pushCloudData(isManual = false, options = {}) {
     if (filesPayload['gym_data.json']) {
       localStorage.removeItem(STORAGE_KEY_GYM_DIRTY);
     }
-    setSyncStatusUI('synced', 'Đã lưu lên Đám mây');
-    if (isManual) showToast('Đã đẩy dữ liệu lên Đám mây thành công!', 'success');
+    setSyncStatusUI('synced', '🔒 Đã mã hóa & lưu');
+    if (isManual) showToast('🔒 Đã mã hóa AES-256 & đẩy dữ liệu lên Cloudflare D1!', 'success');
   } catch (err) {
+    if (err && err.status === 401) {
+      handleUnauthorizedVaultError();
+      return;
+    }
     console.error('Push cloud error:', err);
     setSyncStatusUI('error', err.message);
     if (isManual) showToast('Lỗi lưu đám mây: ' + err.message, 'error');
@@ -3889,7 +3876,8 @@ function openSettingsModal() {
   const modal = document.getElementById('modalSettings');
   modal.classList.remove('hidden');
   modal.classList.add('flex');
-  update1ClickUrlField();
+  renderVaultSessionsList();
+  refreshIcons();
 }
 
 function closeSettingsModal() {
@@ -3898,20 +3886,17 @@ function closeSettingsModal() {
   modal.classList.remove('flex');
 }
 
-function update1ClickUrlField() {
-  const gistId = cloudConfig.gistId || PRESET_GIST_ID;
-  const token = cloudConfig.token || PRESET_TOKEN;
-  const baseUrl = window.location.origin + window.location.pathname;
-  const oneClickUrl = `${baseUrl}#gist=${gistId}&token=${token}`;
-  const inputEl = document.getElementById('inputOneClickUrl');
-  if (inputEl) inputEl.value = oneClickUrl;
-}
-
 const STORAGE_KEY_TUNNEL = 'my_checklist_tunnel_status';
 function loadStoredTunnelStatus() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_TUNNEL);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        delete parsed.pin;
+        return parsed;
+      }
+    }
   } catch (e) {}
   return null;
 }
@@ -3919,18 +3904,17 @@ const storedTunnel = loadStoredTunnelStatus();
 let tunnelStatus = {
   online: storedTunnel?.online ?? false,
   laptopActive: storedTunnel?.laptopActive ?? false,
-  tunnel_url: storedTunnel?.tunnel_url || '',
+  tunnel_url: buildCleanTunnelUrl(storedTunnel),
   publicUrl: storedTunnel?.publicUrl || '',
-  mobileUrl: storedTunnel?.mobileUrl || '',
-  lanMobileUrl: storedTunnel?.lanMobileUrl || '',
   lanUrl: storedTunnel?.lanUrl || '',
-  pin: storedTunnel?.pin || '686868',
   updatedAt: storedTunnel?.updatedAt || 0
 };
 
 let autofbPollTimer = null;
 
 async function checkTunnelStatusDirectly(manual = false) {
+  if (!window.VaultClient || !window.VaultClient.isUnlocked()) return;
+
   const btnRefresh = document.getElementById('btnRefreshAutoFbState');
   if (btnRefresh && manual) {
     const icon = btnRefresh.querySelector('i');
@@ -3938,43 +3922,36 @@ async function checkTunnelStatusDirectly(manual = false) {
   }
 
   try {
-    const gistId = cloudConfig.gistId || PRESET_GIST_ID;
-    const token = cloudConfig.token || PRESET_TOKEN;
-    if (!gistId) return;
+    const parsed = await window.VaultClient.fetchSingleDecrypted('tunnel_status.json');
+    if (parsed && typeof parsed === 'object') {
+      const cleanUrl = buildCleanTunnelUrl(parsed);
+      const prevOnline = tunnelStatus.online;
+      const prevUrl = tunnelStatus.tunnel_url;
 
-    const url = `https://api.github.com/gists/${gistId}?_t=${Date.now()}`;
-    const headers = { 'Accept': 'application/vnd.github.v3+json' };
-    if (token) headers['Authorization'] = `token ${token}`;
+      tunnelStatus = {
+        online: Boolean(parsed.online),
+        laptopActive: Boolean(parsed.laptopActive ?? parsed.online),
+        publicUrl: parsed.publicUrl || '',
+        lanUrl: parsed.lanUrl || '',
+        tunnel_url: cleanUrl,
+        updatedAt: Number(parsed.updatedAt) || 0
+      };
+      localStorage.setItem(STORAGE_KEY_TUNNEL, JSON.stringify(tunnelStatus));
 
-    const res = await fetch(url, { headers });
-    if (res.ok) {
-      const data = await res.json();
-      if (data.files && data.files['tunnel_status.json'] && data.files['tunnel_status.json'].content) {
-        const parsed = JSON.parse(data.files['tunnel_status.json'].content);
-        if (parsed && typeof parsed === 'object') {
-          const cleanUrl = parsed.tunnel_url || parsed.mobileUrl || (parsed.publicUrl ? `${parsed.publicUrl.replace(/\/$/, '')}/?pin=${parsed.pin || '686868'}&mobile=1` : '');
-          const prevOnline = tunnelStatus.online;
-          const prevUrl = tunnelStatus.tunnel_url;
-          
-          tunnelStatus = {
-            ...tunnelStatus,
-            ...parsed,
-            tunnel_url: cleanUrl || parsed.tunnel_url || parsed.publicUrl || ''
-          };
-          localStorage.setItem(STORAGE_KEY_TUNNEL, JSON.stringify(tunnelStatus));
+      // Only trigger UI update if state actually changed or manual refresh
+      if (prevOnline !== tunnelStatus.online || prevUrl !== tunnelStatus.tunnel_url || manual) {
+        renderAutoFbView();
+      }
 
-          // Only trigger UI update if state actually changed or manual refresh
-          if (prevOnline !== tunnelStatus.online || prevUrl !== tunnelStatus.tunnel_url || manual) {
-            renderAutoFbView();
-          }
-
-          if (manual) {
-            showToast(tunnelStatus.online ? 'Đã kết nối thành công với Laptop!' : 'Đã kiểm tra: Laptop hiện đang tắt.', tunnelStatus.online ? 'success' : 'info');
-          }
-        }
+      if (manual) {
+        showToast(tunnelStatus.online ? 'Đã kết nối thành công với Laptop!' : 'Đã kiểm tra: Laptop hiện đang tắt.', tunnelStatus.online ? 'success' : 'info');
       }
     }
   } catch (err) {
+    if (err && err.status === 401) {
+      handleUnauthorizedVaultError();
+      return;
+    }
     console.warn('[AutoFB] Check tunnel status error:', err);
     if (manual) showToast('Lỗi kiểm tra kết nối: ' + err.message, 'error');
   } finally {
@@ -4084,11 +4061,10 @@ function renderAutoFbView() {
   if (!container) return;
 
   try {
-    const pin = tunnelStatus.pin || '686868';
-    const targetUrl = tunnelStatus.tunnel_url || tunnelStatus.mobileUrl || (tunnelStatus.publicUrl ? `${tunnelStatus.publicUrl.replace(/\/$/, '')}/?pin=${pin}&mobile=1` : '');
+    const targetUrl = buildCleanTunnelUrl(tunnelStatus);
     const isOnline = tunnelStatus.online !== false && !!targetUrl;
-    // Heartbeat check: nếu có updatedAt thì kiểm tra trong vòng 5 phút (300,000ms)
-    const isFresh = (tunnelStatus.updatedAt > 0) ? (Date.now() - tunnelStatus.updatedAt < 300000) : isOnline;
+    // Heartbeat check: nếu có updatedAt thì kiểm tra trong vòng 15 phút (900,000ms, khớp chu kỳ 10 phút từ Laptop)
+    const isFresh = (tunnelStatus.updatedAt > 0) ? (Date.now() - tunnelStatus.updatedAt < 15 * 60 * 1000) : isOnline;
     const isLaptopActive = isOnline && isFresh && !!targetUrl;
 
     // 1. Build persistent non-destructive skeleton if not yet built
@@ -4446,68 +4422,65 @@ function updateSheetScrollHint() {
 }
 
 async function loadAndRenderSheetsTab() {
+  if (!window.VaultClient || !window.VaultClient.isUnlocked()) {
+    showVaultLockScreen('');
+    return;
+  }
+
   const countEl = document.getElementById('sheetRowCountText');
   const tbody = document.getElementById('sheetTableBody');
   const activeSheet = getActiveSheet();
   const colSpan = getResolvedColumns(activeSheet).length + 2;
 
   if (countEl) {
-    countEl.innerHTML = '<span class="inline-flex items-center gap-1.5 text-cyan-400 font-medium"><i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i> Đang tải dữ liệu mới nhất từ Cloud...</span>';
+    countEl.innerHTML = '<span class="inline-flex items-center gap-1.5 text-cyan-400 font-medium"><i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i> Đang tải & giải mã dữ liệu từ Vault...</span>';
   }
   if (tbody && (!sheetsData || !Array.isArray(sheetsData.sheets) || sheetsData.sheets.length === 0)) {
-    tbody.innerHTML = `<tr><td colspan="${colSpan}" class="text-center py-12 text-slate-400 text-xs"><div class="flex flex-col items-center gap-2"><i data-lucide="loader-2" class="w-6 h-6 animate-spin text-cyan-400"></i><span>Đang nạp dữ liệu mới nhất từ Laptop / Cloud...</span></div></td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="${colSpan}" class="text-center py-12 text-slate-400 text-xs"><div class="flex flex-col items-center gap-2"><i data-lucide="loader-2" class="w-6 h-6 animate-spin text-cyan-400"></i><span>Đang giải mã dữ liệu AES-256-GCM từ Cloudflare Vault...</span></div></td></tr>`;
   }
   refreshIcons();
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 6000);
+  const timeoutId = setTimeout(() => controller.abort(), 10000);
+  let unauthorized = false;
 
   try {
-    const gistId = cloudConfig.gistId || PRESET_GIST_ID;
-    const token = cloudConfig.token || PRESET_TOKEN;
-
-    if (!gistId || !navigator.onLine) {
-      throw new Error('Thiết bị đang offline hoặc chưa kết nối Cloud');
+    if (!navigator.onLine) {
+      throw new Error('Thiết bị đang offline');
     }
 
-    const headers = { 'Accept': 'application/vnd.github.v3+json' };
-    if (token) headers['Authorization'] = `token ${token}`;
-
-    const res = await fetch(`https://api.github.com/gists/${gistId}?_t=${Date.now()}`, {
-      headers,
-      signal: controller.signal
-    });
-
-    if (res.ok) {
-      const data = await res.json();
-      if (data.files && data.files['sheets_data.json'] && data.files['sheets_data.json'].content) {
-        const parsed = JSON.parse(data.files['sheets_data.json'].content);
-        if (parsed && Array.isArray(parsed.sheets)) {
-          if (shouldAdoptRemoteSheets(parsed)) {
-            sheetsData = parsed;
-            saveLocalSheetsData(false);
-            localStorage.removeItem(STORAGE_KEY_SHEETS_DIRTY);
-          } else if (!sheetDebounceTimer) {
-            pushCloudSheetsData(false);
-          }
-        }
+    const vaultRes = await window.VaultClient.fetchAllDecrypted({ signal: controller.signal });
+    const parsed = vaultRes && vaultRes.sheetsData;
+    if (parsed && Array.isArray(parsed.sheets)) {
+      if (shouldAdoptRemoteSheets(parsed)) {
+        sheetsData = parsed;
+        saveLocalSheetsData(false);
+        localStorage.removeItem(STORAGE_KEY_SHEETS_DIRTY);
+      } else if (!sheetDebounceTimer) {
+        pushCloudSheetsData(false);
       }
-      if (data.files && data.files['tunnel_status.json'] && data.files['tunnel_status.json'].content) {
-        try {
-          const parsedTun = JSON.parse(data.files['tunnel_status.json'].content);
-          if (parsedTun && typeof parsedTun === 'object') {
-            const cleanUrl = parsedTun.tunnel_url || parsedTun.mobileUrl || (parsedTun.publicUrl ? `${parsedTun.publicUrl.replace(/\/$/, '')}/?pin=${parsedTun.pin || '686868'}&mobile=1` : '');
-            tunnelStatus = {
-              ...tunnelStatus,
-              ...parsedTun,
-              tunnel_url: cleanUrl || parsedTun.tunnel_url || parsedTun.publicUrl || ''
-            };
-          }
-        } catch (_) {}
-      }
+    }
+
+    const parsedTun = vaultRes && vaultRes.tunnelStatus;
+    if (parsedTun && typeof parsedTun === 'object') {
+      const cleanUrl = buildCleanTunnelUrl(parsedTun);
+      tunnelStatus = {
+        online: Boolean(parsedTun.online),
+        laptopActive: Boolean(parsedTun.laptopActive ?? parsedTun.online),
+        publicUrl: parsedTun.publicUrl || '',
+        lanUrl: parsedTun.lanUrl || '',
+        tunnel_url: cleanUrl,
+        updatedAt: Number(parsedTun.updatedAt) || 0
+      };
+      localStorage.setItem(STORAGE_KEY_TUNNEL, JSON.stringify(tunnelStatus));
     }
   } catch (err) {
-    console.warn('[Sheets] Cloud fetch failed/timed out:', err.message);
+    if (err && err.status === 401) {
+      unauthorized = true;
+      handleUnauthorizedVaultError();
+      return;
+    }
+    console.warn('[Sheets] Vault fetch failed/timed out:', err.message);
     if (!sheetsData || !Array.isArray(sheetsData.sheets) || sheetsData.sheets.length === 0) {
       const localRaw = localStorage.getItem(STORAGE_KEY_SHEETS);
       if (localRaw) {
@@ -4520,13 +4493,15 @@ async function loadAndRenderSheetsTab() {
       }
     }
     if (err.name === 'AbortError') {
-      showToast('Đã hết thời gian chờ Cloud (6s). Đang hiển thị dữ liệu lưu trên máy!', 'info');
+      showToast('Đã hết thời gian chờ Vault (10s). Đang hiển thị dữ liệu lưu trên máy!', 'info');
     } else if (!navigator.onLine) {
       showToast('Đang offline. Hiển thị dữ liệu trang tính lưu trên máy!', 'info');
     }
   } finally {
     clearTimeout(timeoutId);
-    renderSheetsView();
+    if (!unauthorized) {
+      renderSheetsView();
+    }
   }
 }
 
@@ -4909,11 +4884,15 @@ function showToast(message, type = 'info') {
 // 9. ATTACH EVENT LISTENERS & BOOTSTRAP
 // ==========================================
 document.addEventListener('DOMContentLoaded', () => {
-  // 1. Load config & local storage
+  // 1. Scrub legacy URL fragments/params; only load local data AFTER confirming Vault is unlocked
   initConfigFromUrlOrStorage();
-  loadLocalData();
-  loadLocalGymData();
-  loadLocalSheetsData();
+  if (window.VaultClient && window.VaultClient.isUnlocked()) {
+    loadLocalData();
+    loadLocalGymData();
+    loadLocalSheetsData();
+  } else {
+    clearInMemorySensitiveState();
+  }
 
   // 2. Setup Checklist Sub-mode Switcher (Theo ngày vs Toàn bộ vs Nhóm tập)
   const btnModeDay = document.getElementById('btnChecklistModeDay');
@@ -5808,44 +5787,165 @@ document.addEventListener('DOMContentLoaded', () => {
     closeEditModal();
   });
 
-  // 8. Settings & Sync Modals
+  // 8. Settings, Vault Lock Screen & Sync Modals
   document.getElementById('btnOpenSettings').onclick = openSettingsModal;
   document.getElementById('btnSyncStatus').onclick = () => fetchCloudData(true);
   document.getElementById('btnCloseSettingsModal').onclick = closeSettingsModal;
 
-  // Toggle token eye visibility
-  const btnToggleEye = document.getElementById('btnToggleTokenVisibility');
-  const inputToken = document.getElementById('configGithubToken');
-  btnToggleEye.onclick = () => {
-    const isPassword = inputToken.type === 'password';
-    inputToken.type = isPassword ? 'text' : 'password';
-    document.getElementById('iconTokenEye').setAttribute('data-lucide', isPassword ? 'eye-off' : 'eye');
-    refreshIcons();
-  };
+  const btnQuickLock = document.getElementById('btnQuickLockVault');
+  if (btnQuickLock) btnQuickLock.onclick = () => lockVaultAndWipeLocal();
 
-  // Copy 1-Click URL button
-  document.getElementById('btnCopyOneClickUrl').onclick = () => {
-    const input = document.getElementById('inputOneClickUrl');
-    input.select();
-    input.setSelectionRange(0, 99999);
-    copyTextToClipboard(input.value, 'Link đăng nhập 1-click');
-  };
+  const btnModalLock = document.getElementById('btnModalLockVault');
+  if (btnModalLock) btnModalLock.onclick = () => lockVaultAndWipeLocal();
 
-  // Save Config Form
-  document.getElementById('formCloudConfig').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const newGistId = document.getElementById('configGistId').value.trim();
-    const newToken = document.getElementById('configGithubToken').value.trim();
+  const btnModalLogoutAll = document.getElementById('btnModalLogoutAll');
+  if (btnModalLogoutAll) {
+    btnModalLogoutAll.onclick = async () => {
+      if (!window.confirm('Đăng xuất TẤT CẢ thiết bị (kể cả máy này) khỏi Cloudflare Vault? Bạn sẽ cần nhập lại mật khẩu Vault để mở khóa.')) {
+        return;
+      }
+      try {
+        await window.VaultClient.logoutAllDevices(false);
+        clearInMemorySensitiveState();
+        closeSettingsModal();
+        showVaultLockScreen('Đã đăng xuất tất cả thiết bị.');
+      } catch (err) {
+        if (err && err.status === 401) {
+          handleUnauthorizedVaultError();
+          return;
+        }
+        showToast('Không thể đăng xuất tất cả: ' + (err?.message || 'Lỗi mạng'), 'error');
+      }
+    };
+  }
 
-    cloudConfig.gistId = newGistId;
-    cloudConfig.token = newToken;
-    localStorage.setItem(STORAGE_KEY_CONFIG, JSON.stringify(cloudConfig));
+  const btnRefreshSessions = document.getElementById('btnRefreshVaultSessions');
+  if (btnRefreshSessions) btnRefreshSessions.onclick = () => renderVaultSessionsList();
 
-    update1ClickUrlField();
-    showToast('Đã lưu cấu hình Đám mây!', 'success');
-    closeSettingsModal();
-    fetchCloudData(true);
-  });
+  // Vault Lock Screen password eye toggle
+  const btnToggleVaultEye = document.getElementById('btnToggleVaultPwdVis');
+  const inputVaultPwd = document.getElementById('inputVaultPassword');
+  if (btnToggleVaultEye && inputVaultPwd) {
+    btnToggleVaultEye.onclick = () => {
+      const isPassword = inputVaultPwd.type === 'password';
+      inputVaultPwd.type = isPassword ? 'text' : 'password';
+      const iconEl = document.getElementById('iconVaultPwdEye');
+      if (iconEl) iconEl.setAttribute('data-lucide', isPassword ? 'eye-off' : 'eye');
+      refreshIcons();
+    };
+  }
+
+  // Vault Unlock Form submit (Zero-Knowledge PBKDF2 + AES-256-GCM)
+  const formVaultUnlock = document.getElementById('formVaultUnlock');
+  if (formVaultUnlock) {
+    formVaultUnlock.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const pwdEl = document.getElementById('inputVaultPassword');
+      const rememberEl = document.getElementById('chkRememberVaultDevice');
+      const errEl = document.getElementById('vaultLockError');
+      const btnEl = document.getElementById('btnUnlockVault');
+      const btnTextEl = document.getElementById('btnUnlockVaultText');
+
+      const pwd = pwdEl ? pwdEl.value : '';
+      if (!pwd.trim()) return;
+
+      if (errEl) {
+        errEl.textContent = '';
+        errEl.classList.add('hidden');
+      }
+      if (btnEl) btnEl.disabled = true;
+      if (btnTextEl) btnTextEl.textContent = 'Đang giải mã & xác thực...';
+
+      try {
+        await window.VaultClient.login(pwd, {
+          rememberDevice: rememberEl ? Boolean(rememberEl.checked) : true
+        });
+        if (pwdEl) pwdEl.value = '';
+        hideVaultLockScreen();
+        loadLocalData();
+        loadLocalGymData();
+        loadLocalSheetsData();
+        setChecklistViewMode('day');
+        await fetchCloudData(false);
+        showToast('Đã mở khóa Vault an toàn (AES-256-GCM)!', 'success');
+      } catch (err) {
+        let msg = (err && err.message) ? err.message : 'Không thể mở khóa Vault.';
+        if (err && err.status === 429) {
+          const secs = Number(err.retryAfterSeconds) || 0;
+          const mins = secs > 0 ? Math.ceil(secs / 60) : 15;
+          msg = `Bạn nhập sai quá nhiều lần. IP tạm khóa trong ~${mins} phút.`;
+        } else if (err && err.status === 401 && typeof err.remainingAttempts === 'number') {
+          msg = `Mật khẩu Vault không đúng (còn ${err.remainingAttempts} lần thử trước khi tạm khóa 15 phút).`;
+        }
+        if (errEl) {
+          errEl.textContent = msg;
+          errEl.classList.remove('hidden');
+        }
+        if (pwdEl) pwdEl.focus();
+      } finally {
+        if (btnEl) btnEl.disabled = false;
+        if (btnTextEl) btnTextEl.textContent = 'Mở khóa Vault';
+      }
+    });
+  }
+
+  // Atomic Vault Master Password Change (client-side re-encrypt all AES-256-GCM records)
+  const formChangeVaultPwd = document.getElementById('formChangeVaultPassword');
+  if (formChangeVaultPwd) {
+    formChangeVaultPwd.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const curEl = document.getElementById('inputCurrentVaultPwd');
+      const newEl = document.getElementById('inputNewVaultPwd');
+      const cfmEl = document.getElementById('inputConfirmVaultPwd');
+      const msgEl = document.getElementById('changeVaultPwdMsg');
+      const btnEl = document.getElementById('btnSubmitChangeVaultPwd');
+
+      const showPwdMsg = (text, ok) => {
+        if (!msgEl) return;
+        msgEl.textContent = text;
+        msgEl.className = `text-[11px] font-medium ${ok ? 'text-emerald-300' : 'text-rose-300'}`;
+        msgEl.classList.remove('hidden');
+      };
+
+      const curPwd = curEl ? curEl.value : '';
+      const newPwd = newEl ? newEl.value : '';
+      const cfmPwd = cfmEl ? cfmEl.value : '';
+
+      if (newPwd.length < 10) {
+        showPwdMsg('Mật khẩu mới phải dài tối thiểu 10 ký tự.', false);
+        return;
+      }
+      if (newPwd !== cfmPwd) {
+        showPwdMsg('Xác nhận mật khẩu mới chưa khớp.', false);
+        return;
+      }
+
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.textContent = 'Đang mã hóa lại...';
+      }
+      try {
+        await window.VaultClient.changePassword(curPwd, newPwd);
+        if (curEl) curEl.value = '';
+        if (newEl) newEl.value = '';
+        if (cfmEl) cfmEl.value = '';
+        showPwdMsg('Đổi mật khẩu thành công! Lưu ý: cần cập nhật mật khẩu mới trên Laptop (data/vault_credentials.json) để Laptop đồng bộ tiếp — nên ưu tiên đổi từ mục Link ĐT trên Laptop để tự đồng bộ cả 2 nơi.', true);
+        renderVaultSessionsList();
+        showToast('Đã đổi Mật khẩu Vault & mã hóa lại toàn bộ dữ liệu!', 'success');
+      } catch (err) {
+        if (err && err.status === 401) {
+          handleUnauthorizedVaultError();
+          return;
+        }
+        showPwdMsg(err?.message || 'Lỗi đổi mật khẩu Vault.', false);
+      } finally {
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.textContent = 'Đổi mật khẩu Vault';
+        }
+      }
+    });
+  }
 
   // Manual Force Push & Pull
   document.getElementById('btnForcePullCloud').onclick = () => fetchCloudData(true);
@@ -5887,6 +5987,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Network Online/Offline Listeners
   window.addEventListener('online', () => {
+    if (!window.VaultClient || !window.VaultClient.isUnlocked()) return;
     setSyncStatusUI('syncing', 'Đã có mạng trở lại, đang đồng bộ...');
     fetchCloudData(false);
   });
@@ -5936,9 +6037,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // 9. Initial Render
-  setChecklistViewMode('day');
-
-  // 10. Background initial Cloud Sync fetch
-  fetchCloudData(false);
+  // 9. Gate initial render strictly on unlocked E2EE Vault session
+  if (window.VaultClient && window.VaultClient.isUnlocked()) {
+    hideVaultLockScreen();
+    setChecklistViewMode('day');
+    fetchCloudData(false);
+  } else {
+    clearInMemorySensitiveState();
+    showVaultLockScreen('');
+  }
 });

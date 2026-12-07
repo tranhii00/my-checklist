@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Checklist Cá Nhân - Quản Lý Công Việc 24/7</title>
-  <meta name="description" content="Ứng dụng quản lý công việc và checklist cá nhân hàng ngày, tự động đồng bộ đám mây 24/7 qua GitHub Gist. Hỗ trợ PWA mượt mà trên điện thoại.">
+  <meta name="description" content="Ứng dụng quản lý công việc, lịch tập Gym và bảng tính cá nhân hàng ngày, đồng bộ đám mây 24/7 qua Cloudflare D1 mã hóa đầu-cuối AES-256-GCM. Hỗ trợ PWA bảo mật trên điện thoại.">
   
   <!-- PWA & Mobile Meta -->
   <link rel="manifest" href="manifest.json">
@@ -123,6 +123,67 @@
 </head>
 <body class="bg-darkBg text-slate-100 min-h-screen min-h-dvh font-sans flex flex-col antialiased selection:bg-emerald-500 selection:text-white">
 
+  <!-- ZERO-KNOWLEDGE VAULT LOCK SCREEN (blocks 100% of app data until password unlocks E2EE key) -->
+  <div id="vaultLockOverlay" class="fixed inset-0 z-[100] bg-[#090d16] flex items-center justify-center p-4 overflow-y-auto">
+    <div class="w-full max-w-sm bg-slate-900/95 border border-emerald-500/30 rounded-2xl p-6 shadow-2xl shadow-black/70 flex flex-col gap-5">
+      <div class="flex flex-col items-center text-center gap-2.5">
+        <div class="w-14 h-14 rounded-2xl bg-gradient-to-tr from-emerald-600 to-cyan-500 p-[1.5px] flex items-center justify-center shadow-lg shadow-emerald-950/60">
+          <div class="w-full h-full bg-slate-950 rounded-[14.5px] flex items-center justify-center">
+            <i data-lucide="shield-check" class="w-7 h-7 text-emerald-400"></i>
+          </div>
+        </div>
+        <div>
+          <h2 class="text-lg font-extrabold text-white tracking-tight">Personal Vault 24/7</h2>
+          <p class="text-xs text-emerald-400/90 font-semibold mt-0.5">Cloudflare D1 • Mã hóa đầu-cuối AES-256-GCM</p>
+        </div>
+      </div>
+
+      <form id="formVaultUnlock" class="flex flex-col gap-3.5">
+        <div>
+          <label for="inputVaultPassword" class="block text-xs font-semibold text-slate-300 mb-1.5">Mật khẩu Vault</label>
+          <div class="relative">
+            <input
+              type="password"
+              id="inputVaultPassword"
+              required
+              autocomplete="current-password"
+              placeholder="Nhập mật khẩu để giải mã..."
+              class="w-full bg-slate-950 text-sm font-mono text-white rounded-xl px-3.5 py-3 border border-white/15 focus:outline-none focus:border-emerald-500 pr-11"
+            >
+            <button
+              type="button"
+              id="btnToggleVaultPwdVis"
+              aria-label="Hiện/Ẩn mật khẩu"
+              class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1"
+            >
+              <i data-lucide="eye" id="iconVaultPwdEye" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+
+        <label class="flex items-center gap-2.5 text-xs text-slate-300 cursor-pointer select-none">
+          <input type="checkbox" id="chkRememberVaultDevice" checked class="w-4 h-4 rounded border-white/20 bg-slate-950 accent-emerald-500">
+          <span>Ghi nhớ phiên trên thiết bị cá nhân này</span>
+        </label>
+
+        <div id="vaultLockError" class="hidden text-xs text-rose-300 bg-rose-500/15 border border-rose-500/30 rounded-xl px-3 py-2.5 leading-relaxed"></div>
+
+        <button
+          type="submit"
+          id="btnUnlockVault"
+          class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-white font-bold text-sm transition-colors duration-150 flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/60"
+        >
+          <i data-lucide="lock-open" class="w-4 h-4"></i>
+          <span id="btnUnlockVaultText">Mở khóa Vault</span>
+        </button>
+      </form>
+
+      <div class="pt-3 border-t border-white/10 text-[11px] text-slate-400 leading-relaxed text-center">
+        🔒 Dữ liệu Sheet mật khẩu, 2FA, Checklist &amp; Gym được giải mã cục bộ bằng <strong class="text-slate-300">PBKDF2 100k + AES-256-GCM</strong>. Sai 5 lần tự khóa 15 phút.
+      </div>
+    </div>
+  </div>
+
   <!-- Header Section -->
   <header class="sticky top-0 z-40 bg-darkBg/90 backdrop-blur-md border-b border-white/[0.08] pt-safe">
     <div class="max-w-3xl mx-auto px-3.5 sm:px-4 py-2.5 flex items-center justify-between gap-2">
@@ -152,8 +213,13 @@
           <i data-lucide="refresh-cw" id="syncIconSpin" class="w-3.5 h-3.5 text-slate-400 flex-shrink-0"></i>
         </button>
 
+        <!-- Quick Lock Vault Button -->
+        <button id="btnQuickLockVault" type="button" aria-label="Khóa Vault ngay" class="w-9 h-9 flex-shrink-0 rounded-xl bg-slate-900/90 hover:bg-rose-500/20 border border-white/[0.08] hover:border-rose-500/40 text-emerald-400 hover:text-rose-300 flex items-center justify-center transition-colors duration-150 active:scale-95" title="Khóa Vault & xóa bộ nhớ tạm">
+          <i data-lucide="lock" class="w-4 h-4"></i>
+        </button>
+
         <!-- Settings Button -->
-        <button id="btnOpenSettings" type="button" aria-label="Cài đặt đồng bộ" class="w-9 h-9 flex-shrink-0 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/[0.08] text-slate-300 hover:text-white flex items-center justify-center transition-colors duration-150 active:scale-95" title="Cài đặt đồng bộ & Đám mây">
+        <button id="btnOpenSettings" type="button" aria-label="Cài đặt bảo mật & đồng bộ" class="w-9 h-9 flex-shrink-0 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/[0.08] text-slate-300 hover:text-white flex items-center justify-center transition-colors duration-150 active:scale-95" title="Bảo mật Cloudflare Vault (E2EE)">
           <i data-lucide="settings" class="w-4 h-4"></i>
         </button>
       </div>
@@ -990,11 +1056,11 @@
       <div class="flex items-center justify-between border-b border-white/10 pb-3">
         <div class="flex items-center gap-2">
           <div class="w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
-            <i data-lucide="cloud" class="w-4 h-4"></i>
+            <i data-lucide="shield-check" class="w-4 h-4"></i>
           </div>
           <div>
-            <h3 class="text-base font-bold text-white">Cài Đặt Đồng Bộ Đám Mây 24/7</h3>
-            <p class="text-xs text-slate-400">GitHub Gist Cloud Sync Engine</p>
+            <h3 class="text-base font-bold text-white">Bảo Mật Cloudflare Vault 24/7</h3>
+            <p class="text-xs text-emerald-400/90">D1 Private • Mã hóa đầu-cuối AES-256-GCM</p>
           </div>
         </div>
         <button id="btnCloseSettingsModal" class="text-slate-400 hover:text-white p-1 rounded-lg">
@@ -1005,78 +1071,68 @@
       <!-- Sync Status Overview Box -->
       <div class="bg-slate-950 p-3.5 rounded-xl border border-white/5 flex flex-col gap-2">
         <div class="flex items-center justify-between text-xs">
-          <span class="text-slate-400">Trạng thái hiện tại:</span>
+          <span class="text-slate-400">Trạng thái kết nối:</span>
           <span id="settingsModalSyncStatus" class="font-bold text-emerald-400 flex items-center gap-1.5">
-            <span class="w-2 h-2 rounded-full bg-emerald-400"></span> Đã kết nối
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span> Đã mã hóa &amp; đồng bộ
           </span>
         </div>
         <div class="flex items-center justify-between text-xs">
-          <span class="text-slate-400">Thời gian đồng bộ gần nhất:</span>
+          <span class="text-slate-400">Đồng bộ gần nhất:</span>
           <span id="settingsModalLastSync" class="tabular-nums text-slate-200 font-mono text-[11px]">Chưa đồng bộ</span>
         </div>
         <div class="flex items-center justify-between text-xs">
-          <span class="text-slate-400">Chế độ Offline 0ms:</span>
-          <span class="text-cyan-400 font-medium">Bật (LocalStorage)</span>
+          <span class="text-slate-400">Chuẩn mã hóa:</span>
+          <span class="text-emerald-300 font-mono text-[11px] font-semibold">AES-256-GCM + PBKDF2 100k</span>
         </div>
       </div>
 
-      <!-- Config Form -->
-      <form id="formCloudConfig" class="flex flex-col gap-3">
-        <div>
-          <label class="block text-xs font-semibold text-slate-300 mb-1 flex items-center justify-between">
-            <span>GitHub Gist ID</span>
-            <span class="text-[10px] text-slate-500 font-normal">Nơi lưu trữ JSON vĩnh viễn</span>
-          </label>
-          <input type="text" id="configGistId" required placeholder="Ví dụ: a94667ab688b60688f27c695ae1871ed" class="w-full bg-slate-950 text-xs font-mono text-white rounded-xl px-3 py-2.5 border border-white/10 focus:outline-none focus:border-emerald-500">
-        </div>
+      <!-- Sync & Quick Lock Actions -->
+      <div class="grid grid-cols-2 gap-2">
+        <button type="button" id="btnForcePullCloud" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 rounded-xl transition-colors flex items-center justify-center gap-1.5">
+          <i data-lucide="download-cloud" class="w-3.5 h-3.5 text-cyan-400"></i>
+          <span>Tải &amp; Giải mã</span>
+        </button>
+        <button type="button" id="btnForcePushCloud" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 rounded-xl transition-colors flex items-center justify-center gap-1.5">
+          <i data-lucide="upload-cloud" class="w-3.5 h-3.5 text-emerald-400"></i>
+          <span>Mã hóa &amp; Đẩy</span>
+        </button>
+        <button type="button" id="btnModalLockVault" class="px-3 py-2 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-xs font-semibold text-amber-300 rounded-xl transition-colors flex items-center justify-center gap-1.5">
+          <i data-lucide="lock" class="w-3.5 h-3.5"></i>
+          <span>Khóa máy này</span>
+        </button>
+        <button type="button" id="btnModalLogoutAll" class="px-3 py-2 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-semibold text-rose-300 rounded-xl transition-colors flex items-center justify-center gap-1.5">
+          <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+          <span>Thoát mọi thiết bị</span>
+        </button>
+      </div>
 
-        <div>
-          <label class="block text-xs font-semibold text-slate-300 mb-1 flex items-center justify-between">
-            <span>GitHub Personal Access Token</span>
-            <span class="text-[10px] text-slate-500 font-normal">Quyền gist</span>
-          </label>
-          <div class="relative">
-            <input type="password" id="configGithubToken" required placeholder="gho_..." class="w-full bg-slate-950 text-xs font-mono text-white rounded-xl px-3 py-2.5 border border-white/10 focus:outline-none focus:border-emerald-500 pr-10">
-            <button type="button" id="btnToggleTokenVisibility" class="absolute right-2.5 top-2.5 text-slate-400 hover:text-white">
-              <i data-lucide="eye" id="iconTokenEye" class="w-4 h-4"></i>
-            </button>
-          </div>
+      <!-- Active Devices / Sessions -->
+      <div class="bg-slate-950/70 p-3 rounded-xl border border-white/5 flex flex-col gap-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+            <i data-lucide="smartphone" class="w-3.5 h-3.5 text-cyan-400"></i>
+            Thiết bị đang đăng nhập
+          </span>
+          <button type="button" id="btnRefreshVaultSessions" class="text-[11px] text-emerald-400 hover:text-emerald-300 font-semibold">Làm mới</button>
         </div>
-
-        <!-- 1-Click Fast Link Generator -->
-        <div class="bg-slate-950/60 p-3 rounded-xl border border-white/5 flex flex-col gap-2">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-              <i data-lucide="link" class="w-3.5 h-3.5 text-emerald-400"></i>
-              Link đăng nhập tự động 1-click cho Điện thoại:
-            </span>
-          </div>
-          <p class="text-[11px] text-slate-400">Gửi link này qua Zalo/Telegram cho điện thoại. Khi mở trên Safari/Chrome, điện thoại sẽ tự động kết nối đám mây không cần nhập token.</p>
-          <div class="flex items-center gap-2">
-            <input type="text" id="inputOneClickUrl" readonly class="flex-1 bg-slate-900 text-[11px] font-mono text-emerald-300 rounded-lg px-2.5 py-1.5 border border-white/5 select-all">
-            <button type="button" id="btnCopyOneClickUrl" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white rounded-lg transition active:scale-95 flex items-center gap-1">
-              <i data-lucide="copy" class="w-3 h-3"></i> Chép
-            </button>
-          </div>
+        <div id="vaultSessionsList" class="flex flex-col gap-1.5 text-[11px] text-slate-400 max-h-28 overflow-y-auto">
+          <span>Bấm "Làm mới" để xem danh sách thiết bị.</span>
         </div>
+      </div>
 
-        <!-- Action Buttons -->
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/5">
-          <div class="flex items-center gap-2">
-            <button type="button" id="btnForcePullCloud" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 rounded-xl transition flex items-center gap-1.5">
-              <i data-lucide="download-cloud" class="w-3.5 h-3.5 text-cyan-400"></i>
-              Tải từ Đám mây
-            </button>
-            <button type="button" id="btnForcePushCloud" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 rounded-xl transition flex items-center gap-1.5">
-              <i data-lucide="upload-cloud" class="w-3.5 h-3.5 text-emerald-400"></i>
-              Đẩy lên Đám mây
-            </button>
-          </div>
-
-          <button type="submit" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs rounded-xl transition shadow-lg shadow-emerald-950/50">
-            Lưu cấu hình
-          </button>
+      <!-- Change Master Password Form -->
+      <form id="formChangeVaultPassword" class="bg-slate-950/70 p-3 rounded-xl border border-white/5 flex flex-col gap-2">
+        <div class="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+          <i data-lucide="key-round" class="w-3.5 h-3.5 text-emerald-400"></i>
+          Đổi mật khẩu Vault (tự mã hóa lại toàn bộ D1)
         </div>
+        <input type="password" id="inputCurrentVaultPwd" required autocomplete="current-password" placeholder="Mật khẩu hiện tại..." class="w-full bg-slate-900 text-xs font-mono text-white rounded-lg px-3 py-2 border border-white/10 focus:outline-none focus:border-emerald-500">
+        <input type="password" id="inputNewVaultPwd" required minlength="10" autocomplete="new-password" placeholder="Mật khẩu mới (tối thiểu 10 ký tự)..." class="w-full bg-slate-900 text-xs font-mono text-white rounded-lg px-3 py-2 border border-white/10 focus:outline-none focus:border-emerald-500">
+        <input type="password" id="inputConfirmVaultPwd" required minlength="10" autocomplete="new-password" placeholder="Nhập lại mật khẩu mới..." class="w-full bg-slate-900 text-xs font-mono text-white rounded-lg px-3 py-2 border border-white/10 focus:outline-none focus:border-emerald-500">
+        <div id="changeVaultPwdMsg" class="hidden text-[11px] font-medium"></div>
+        <button type="submit" id="btnSubmitChangeVaultPwd" class="self-end px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs rounded-lg transition-colors">
+          Đổi &amp; Mã hóa lại
+        </button>
       </form>
 
       <!-- Backup / Export / Import Area -->
@@ -1104,14 +1160,16 @@
         <i data-lucide="shield-check" class="w-3.5 h-3.5 text-emerald-500 flex-shrink-0"></i>
         <span>Checklist Cá Nhân • Bảo mật &amp; Riêng tư</span>
       </div>
-      <div>Đồng bộ đám mây 24/7 qua GitHub Gist</div>
+      <div>Đồng bộ 24/7 mã hóa AES-256-GCM • Cloudflare D1</div>
     </div>
   </footer>
 
+  <!-- Zero-Knowledge E2EE Cloudflare Vault Crypto Client -->
+  <script src="vault-crypto.js?v=20261207_v20"></script>
   <!-- Gym Plan 6 Buổi LPP & 5 Buổi PPL/UL Data & Analytics Engine -->
-  <script src="gym-data.js?v=20261128_v18"></script>
+  <script src="gym-data.js?v=20261207_v20"></script>
   <!-- Main JavaScript App -->
-  <script src="app.js?v=20261128_v18"></script>
+  <script src="app.js?v=20261207_v20"></script>
 
   <!-- PWA Service Worker Registration -->
   <script>
