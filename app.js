@@ -5822,6 +5822,136 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnRefreshSessions = document.getElementById('btnRefreshVaultSessions');
   if (btnRefreshSessions) btnRefreshSessions.onclick = () => renderVaultSessionsList();
 
+  // iPhone Scriptable Widget & Shortcuts Guide Modal (zero-secret code copy)
+  let cachedIosWidgetCode = '';
+  let loadingIosWidgetPromise = null;
+  const preloadIosWidgetCode = () => {
+    if (cachedIosWidgetCode) return Promise.resolve(cachedIosWidgetCode);
+    if (loadingIosWidgetPromise) return loadingIosWidgetPromise;
+    loadingIosWidgetPromise = fetch('./ios-widget/ChecklistWidget.js?v=20261208_v21', { cache: 'no-store' })
+      .then((res) => {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.text();
+      })
+      .then((code) => {
+        cachedIosWidgetCode = code;
+        const ta = document.getElementById('textareaIosWidgetCode');
+        if (ta) ta.value = code;
+        return code;
+      })
+      .finally(() => {
+        loadingIosWidgetPromise = null;
+      });
+    return loadingIosWidgetPromise;
+  };
+
+  const modalIosGuide = document.getElementById('modalIosWidgetGuide');
+  const openIosWidgetGuide = () => {
+    if (!modalIosGuide) return;
+    closeSettingsModal();
+    modalIosGuide.classList.remove('hidden');
+    modalIosGuide.classList.add('flex');
+    refreshIcons();
+    // Pre-fetch immediately so tapping "Sao chép code Widget" stays synchronous for iOS Safari clipboard!
+    preloadIosWidgetCode().catch(() => {});
+  };
+  const closeIosWidgetGuide = () => {
+    if (!modalIosGuide) return;
+    modalIosGuide.classList.add('hidden');
+    modalIosGuide.classList.remove('flex');
+  };
+
+  const btnOpenIosGuide = document.getElementById('btnOpenIosWidgetGuide');
+  if (btnOpenIosGuide) btnOpenIosGuide.onclick = openIosWidgetGuide;
+  const btnCloseIosGuide = document.getElementById('btnCloseIosWidgetGuide');
+  if (btnCloseIosGuide) btnCloseIosGuide.onclick = closeIosWidgetGuide;
+  const btnDoneIosGuide = document.getElementById('btnDoneIosWidgetGuide');
+  if (btnDoneIosGuide) btnDoneIosGuide.onclick = closeIosWidgetGuide;
+  if (modalIosGuide) {
+    modalIosGuide.addEventListener('click', (e) => {
+      if (e.target === modalIosGuide) closeIosWidgetGuide();
+    });
+  }
+
+  const btnCopyIosCode = document.getElementById('btnCopyIosWidgetCode');
+  if (btnCopyIosCode) {
+    btnCopyIosCode.onclick = async () => {
+      const txtEl = document.getElementById('btnCopyIosWidgetText');
+      if (cachedIosWidgetCode) {
+        copyTextToClipboard(cachedIosWidgetCode, 'code Widget Scriptable');
+        if (txtEl) {
+          txtEl.textContent = 'Đã sao chép! Dán vào Scriptable';
+          setTimeout(() => { txtEl.textContent = 'Sao chép code Widget'; }, 2400);
+        }
+        return;
+      }
+      if (txtEl) txtEl.textContent = 'Đang nạp code...';
+      try {
+        const code = await preloadIosWidgetCode();
+        copyTextToClipboard(code, 'code Widget Scriptable');
+        if (txtEl) {
+          txtEl.textContent = 'Đã sao chép! Dán vào Scriptable';
+          setTimeout(() => { txtEl.textContent = 'Sao chép code Widget'; }, 2400);
+        }
+      } catch (err) {
+        showToast('Không thể tải ChecklistWidget.js: ' + (err?.message || 'Lỗi mạng'), 'error');
+        if (txtEl) txtEl.textContent = 'Sao chép code Widget';
+      }
+    };
+  }
+
+  const btnToggleIosPreview = document.getElementById('btnToggleIosCodePreview');
+  if (btnToggleIosPreview) {
+    btnToggleIosPreview.onclick = async () => {
+      const ta = document.getElementById('textareaIosWidgetCode');
+      if (!ta) return;
+      const willShow = ta.classList.contains('hidden');
+      ta.classList.toggle('hidden', !willShow);
+      btnToggleIosPreview.textContent = willShow ? 'Ẩn code' : 'Xem code';
+      if (willShow && !ta.value) {
+        try {
+          ta.value = await preloadIosWidgetCode();
+        } catch (err) {
+          ta.value = 'Lỗi tải code: ' + (err?.message || 'Kiểm tra kết nối mạng');
+        }
+      }
+      if (willShow && ta.value) {
+        ta.focus();
+        ta.select();
+      }
+    };
+  }
+
+  const btnIosTabW = document.getElementById('btnIosTabWidget');
+  const btnIosTabS = document.getElementById('btnIosTabShortcut');
+  const panelIosW = document.getElementById('panelIosTabWidget');
+  const panelIosS = document.getElementById('panelIosTabShortcut');
+  const setIosGuideTab = (tab) => {
+    const isW = tab === 'widget';
+    if (panelIosW) panelIosW.classList.toggle('hidden', !isW);
+    if (panelIosS) panelIosS.classList.toggle('hidden', isW);
+    if (btnIosTabW) {
+      btnIosTabW.className = isW
+        ? 'py-2 px-2 rounded-lg text-xs font-bold transition-colors bg-emerald-600 text-white'
+        : 'py-2 px-2 rounded-lg text-xs font-semibold transition-colors text-slate-400 hover:text-slate-200';
+    }
+    if (btnIosTabS) {
+      btnIosTabS.className = !isW
+        ? 'py-2 px-2 rounded-lg text-xs font-bold transition-colors bg-emerald-600 text-white'
+        : 'py-2 px-2 rounded-lg text-xs font-semibold transition-colors text-slate-400 hover:text-slate-200';
+    }
+    refreshIcons();
+  };
+  if (btnIosTabW) btnIosTabW.onclick = () => setIosGuideTab('widget');
+  if (btnIosTabS) btnIosTabS.onclick = () => setIosGuideTab('shortcut');
+
+  document.querySelectorAll('.ios-param-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const val = chip.getAttribute('data-copy-param') || '';
+      if (val) copyTextToClipboard(val, `tham số "${val}"`);
+    });
+  });
+
   // Vault Lock Screen password eye toggle
   const btnToggleVaultEye = document.getElementById('btnToggleVaultPwdVis');
   const inputVaultPwd = document.getElementById('inputVaultPassword');
