@@ -1,4 +1,4 @@
-const CACHE_NAME = 'my-checklist-v2.0.0';
+const CACHE_NAME = 'my-checklist-v2.1.0';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const STATIC_ASSETS = [
   './vault-crypto.js',
   './gym-data.js',
   './app.js',
+  './ios-widget/ChecklistWidget.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
