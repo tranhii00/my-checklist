@@ -1452,15 +1452,17 @@ function renderDateHeader() {
   labelFullDateEl.textContent = formatFullVNDate(selectedDate);
   const relation = getRelativeDateLabel(selectedDate);
   badgeDayRelationEl.textContent = relation;
+  const btnJumpTodayEl = document.getElementById('btnJumpToToday');
+  if (btnJumpTodayEl) btnJumpTodayEl.classList.toggle('hidden', selectedDate === today);
 
   if (selectedDate === today) {
-    badgeDayRelationEl.className = 'text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+    badgeDayRelationEl.className = 'whitespace-nowrap text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex-shrink-0';
     headingSelectedDayEl.textContent = 'Danh sách công việc hôm nay';
   } else if (selectedDate > today) {
-    badgeDayRelationEl.className = 'text-xs font-bold px-2.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30';
+    badgeDayRelationEl.className = 'whitespace-nowrap text-[11px] font-bold px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 flex-shrink-0';
     headingSelectedDayEl.textContent = `Kế hoạch ${relation} (${formatShortVNDate(selectedDate)})`;
   } else {
-    badgeDayRelationEl.className = 'text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30';
+    badgeDayRelationEl.className = 'whitespace-nowrap text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 flex-shrink-0';
     headingSelectedDayEl.textContent = `Nhật ký ${relation} (${formatShortVNDate(selectedDate)})`;
   }
 
@@ -1628,19 +1630,20 @@ function renderOverdueBanner() {
   banner.classList.remove('hidden');
 
   const topRow = document.createElement('div');
-  topRow.className = 'flex flex-wrap items-center justify-between gap-2';
+  topRow.className = 'flex items-center justify-between gap-2';
 
-  const titleWrap = document.createElement('div');
-  titleWrap.className = 'flex items-center gap-2 text-xs text-amber-200 font-semibold';
-  titleWrap.innerHTML = `<i data-lucide="alert-triangle" class="w-4 h-4 text-amber-400 flex-shrink-0"></i><span>Còn <strong class="tabular-nums">${overdueTasks.length}</strong> việc chưa xong từ ngày trước</span>`;
+  const titleWrap = document.createElement('button');
+  titleWrap.type = 'button';
+  titleWrap.className = 'flex items-center gap-1.5 text-xs text-amber-200 font-semibold min-w-0 text-left';
+  titleWrap.innerHTML = `<i data-lucide="alert-triangle" class="w-3.5 h-3.5 text-amber-400 flex-shrink-0"></i><span class="truncate"><strong class="tabular-nums">${overdueTasks.length}</strong> việc quá hạn</span><i data-lucide="chevron-down" class="w-3.5 h-3.5 text-amber-400/80 flex-shrink-0 transition-transform"></i>`;
 
   const btnGroup = document.createElement('div');
   btnGroup.className = 'flex items-center gap-1.5 flex-shrink-0';
 
   const btnViewOverdue = document.createElement('button');
   btnViewOverdue.type = 'button';
-  btnViewOverdue.className = 'px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-900/90 hover:bg-slate-800 text-amber-300 border border-amber-500/30 transition-colors active:scale-95 whitespace-nowrap';
-  btnViewOverdue.textContent = 'Xem quá hạn';
+  btnViewOverdue.className = 'px-2 py-1 rounded-lg text-[11px] font-semibold bg-slate-900/90 hover:bg-slate-800 text-amber-300 border border-amber-500/30 transition-colors active:scale-95 whitespace-nowrap';
+  btnViewOverdue.textContent = 'Xem';
   btnViewOverdue.onclick = () => {
     allFilterStatus = 'overdue';
     allTimeRange = 'all';
@@ -1649,7 +1652,7 @@ function renderOverdueBanner() {
 
   const btnMoveToday = document.createElement('button');
   btnMoveToday.type = 'button';
-  btnMoveToday.className = 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 transition-colors active:scale-95 whitespace-nowrap';
+  btnMoveToday.className = 'px-2 py-1 rounded-lg text-[11px] font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 transition-colors active:scale-95 whitespace-nowrap';
   btnMoveToday.title = 'Dời tất cả việc quá hạn về hôm nay';
   btnMoveToday.textContent = 'Về hôm nay';
   btnMoveToday.onclick = () => moveAllOverdueToToday();
@@ -1659,12 +1662,13 @@ function renderOverdueBanner() {
   topRow.appendChild(titleWrap);
   topRow.appendChild(btnGroup);
 
+  // Per-date chips collapsed by default to keep screen 1 super clean
   const pillsRow = document.createElement('div');
-  pillsRow.className = 'flex items-center gap-1.5 overflow-x-auto no-scrollbar';
+  pillsRow.className = 'hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 border-t border-amber-500/15';
   overdueDates.forEach(dateStr => {
     const pill = document.createElement('button');
     pill.type = 'button';
-    pill.className = 'tabular-nums flex-shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-950/70 hover:bg-slate-900 text-amber-300 border border-amber-500/20 transition-colors active:scale-95 whitespace-nowrap';
+    pill.className = 'tabular-nums flex-shrink-0 px-2 py-1 rounded-lg text-[11px] font-semibold bg-slate-950/70 hover:bg-slate-900 text-amber-300 border border-amber-500/20 transition-colors active:scale-95 whitespace-nowrap';
     pill.textContent = `${formatShortVNDate(dateStr)} (${countByDate[dateStr]})`;
     pill.title = `Xem ngày ${formatFullVNDate(dateStr)}`;
     pill.onclick = () => {
@@ -1673,6 +1677,12 @@ function renderOverdueBanner() {
     };
     pillsRow.appendChild(pill);
   });
+
+  titleWrap.onclick = () => {
+    const nowHidden = pillsRow.classList.toggle('hidden');
+    const chev = titleWrap.querySelector('[data-lucide="chevron-down"], svg:last-child');
+    if (chev) chev.style.transform = nowHidden ? '' : 'rotate(180deg)';
+  };
 
   banner.appendChild(topRow);
   banner.appendChild(pillsRow);
@@ -2647,8 +2657,8 @@ function renderGymQuickBar() {
   if (modePill && modeDef) {
     modePill.textContent = modeDef.shortLabel || modeDef.label;
     modePill.className = activeMode === 'ppl_ul_5'
-      ? 'text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-violet-500/15 text-violet-300 border border-violet-500/30 whitespace-nowrap'
-      : 'text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 border border-cyan-500/25 whitespace-nowrap';
+      ? 'hidden sm:inline-block flex-shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-violet-500/15 text-violet-300 border border-violet-500/30 whitespace-nowrap'
+      : 'hidden sm:inline-block flex-shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 border border-cyan-500/25 whitespace-nowrap';
   }
 
   const rawGroups = Array.isArray(gymData.workoutGroups) && gymData.workoutGroups.length > 0
@@ -2689,25 +2699,25 @@ function renderGymQuickBar() {
     t => getTaskDate(t) === selectedDate && t.gymType === 'exercise'
   );
 
-  // Active workout progress badge (e.g. T5 - Push B · 0/7 bài · 0/21 hiệp)
+  // Active workout progress badge (compact inline summary on 1-line Gym bar)
+  const fallbackLbl = document.getElementById('gymQuickFallbackLabel');
   if (progressBadge) {
     if (hasExercisesOnDate && summary.exerciseTotalCount > 0) {
       const grpLabel = summary.workoutGroupName || 'Buổi tập';
       const allDone = summary.exerciseDoneCount === summary.exerciseTotalCount && summary.setsDone === summary.setsTarget && summary.setsTarget > 0;
       const inProgress = summary.setsDone > 0 && !allDone;
-      progressBadge.textContent = `${allDone ? '✓ ' : ''}${grpLabel} · ${summary.exerciseDoneCount}/${summary.exerciseTotalCount} bài · ${summary.setsDone}/${summary.setsTarget} hiệp`;
-      progressBadge.className = `tabular-nums text-[11px] font-bold px-2.5 py-0.5 rounded-full border max-w-full truncate ${
-        allDone
-          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-          : (inProgress
-              ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
-              : 'bg-slate-800/90 text-slate-200 border-white/[0.1]')
+      progressBadge.textContent = `${allDone ? '✓ ' : ''}${grpLabel} · ${summary.exerciseDoneCount}/${summary.exerciseTotalCount} bài · ${summary.setsDone}/${summary.setsTarget}h`;
+      progressBadge.className = `tabular-nums text-xs font-bold truncate ${
+        allDone ? 'text-emerald-300' : (inProgress ? 'text-cyan-300' : 'text-slate-100')
       }`;
+      if (fallbackLbl) fallbackLbl.classList.add('hidden');
     } else if (gymData?.dailyLogs?.[selectedDate]?.clearedWorkout) {
-      progressBadge.textContent = 'Đã bỏ buổi tập ngày này';
-      progressBadge.className = 'tabular-nums text-[11px] font-semibold px-2.5 py-0.5 rounded-full border bg-slate-800/80 text-slate-400 border-white/[0.08] max-w-full truncate';
+      progressBadge.textContent = 'Đã bỏ buổi tập hôm nay';
+      progressBadge.className = 'text-xs font-medium text-slate-400 truncate';
+      if (fallbackLbl) fallbackLbl.classList.add('hidden');
     } else {
-      progressBadge.className = 'hidden tabular-nums text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 max-w-full truncate';
+      progressBadge.className = 'hidden';
+      if (fallbackLbl) fallbackLbl.classList.remove('hidden');
     }
   }
 
@@ -3962,7 +3972,15 @@ async function checkTunnelStatusDirectly(manual = false) {
       return;
     }
     console.warn('[AutoFB] Check tunnel status error:', err);
-    if (manual) showToast('Lỗi kiểm tra kết nối: ' + err.message, 'error');
+    if (manual) {
+      const isDecryptErr = err && (err.name === 'OperationError' || /AES-256-GCM/i.test(err.message || ''));
+      showToast(
+        isDecryptErr
+          ? 'Laptop chưa cập nhật Mật khẩu Vault mới — chạy CAP_NHAT_MAT_KHAU_VAULT.bat trên Laptop.'
+          : ('Lỗi kiểm tra kết nối: ' + (err?.message || 'Mất mạng')),
+        'info'
+      );
+    }
   } finally {
     if (btnRefresh && manual) {
       const icon = btnRefresh.querySelector('i');
@@ -4911,6 +4929,17 @@ document.addEventListener('DOMContentLoaded', () => {
   if (btnModeAll) btnModeAll.onclick = () => setChecklistViewMode('all');
   if (btnModeGym) btnModeGym.onclick = () => setChecklistViewMode('gym');
 
+  // Toggle collapsible Gym quick-load controls
+  const btnToggleGymCtrl = document.getElementById('btnToggleGymQuickControls');
+  const gymControlsBox = document.getElementById('gymQuickControls');
+  const iconGymChevron = document.getElementById('iconGymQuickChevron');
+  if (btnToggleGymCtrl && gymControlsBox) {
+    btnToggleGymCtrl.onclick = () => {
+      const nowHidden = gymControlsBox.classList.toggle('hidden');
+      if (iconGymChevron) iconGymChevron.style.transform = nowHidden ? '' : 'rotate(180deg)';
+    };
+  }
+
   // 2.0 Setup Gym Quick-Load Strip & Gym Section Listeners
   const btnQuickApplyGym = document.getElementById('btnQuickApplyGymGroup');
   if (btnQuickApplyGym) {
@@ -4918,6 +4947,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const sel = document.getElementById('selectQuickGymGroup');
       if (sel && sel.value) {
         applyGymGroupToDate(sel.value, selectedDate, false);
+        if (gymControlsBox) gymControlsBox.classList.add('hidden');
+        if (iconGymChevron) iconGymChevron.style.transform = '';
       }
     };
   }
@@ -5837,7 +5868,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const preloadIosWidgetCode = () => {
     if (cachedIosWidgetCode) return Promise.resolve(cachedIosWidgetCode);
     if (loadingIosWidgetPromise) return loadingIosWidgetPromise;
-    loadingIosWidgetPromise = fetch('./ios-widget/ChecklistWidget.js?v=20261223_v22', { cache: 'no-store' })
+    loadingIosWidgetPromise = fetch('./ios-widget/ChecklistWidget.js?v=20261223_v23', { cache: 'no-store' })
       .then((res) => {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.text();

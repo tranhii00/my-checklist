@@ -1768,14 +1768,14 @@ function buildLargeWidget(summary, mode, meta) {
 
   const titleCol = hdr.addStack();
   titleCol.layoutVertically();
-  const hMain = titleCol.addText(`Chưa làm · ${summary.dateLabel}`);
+  const hMain = titleCol.addText(summary.dateLabel);
   hMain.font = Font.boldSystemFont(14);
   hMain.textColor = new Color(THEME.text);
   hMain.lineLimit = 1;
   const hSub = titleCol.addText(
     summary.allDoneToday
-      ? `Hoàn thành 100% (${summary.doneToday}/${summary.totalToday})`
-      : `Còn ${summary.pendingToday} mục · Đã xong ${summary.doneToday}/${summary.totalToday} (${summary.pct}%)`
+      ? `Xong 100% (${summary.doneToday}/${summary.totalToday})`
+      : `Còn ${summary.pendingToday} mục · ${summary.pct}%`
   );
   hSub.font = Font.mediumSystemFont(10);
   hSub.textColor = new Color(summary.allDoneToday ? THEME.emeraldSoft : THEME.textMuted);
@@ -1935,13 +1935,13 @@ function buildLargeWidget(summary, mode, meta) {
   const foot = w.addStack();
   foot.centerAlignContent();
   const ftL = foot.addText(
-    `E2EE D1 · ${meta.offline ? 'Offline ' : '↻ '}${formatTimeHHMM(meta.syncedAt)}`
+    `${meta.offline ? 'Offline ' : '↻ '}${formatTimeHHMM(meta.syncedAt)}`
   );
   ftL.font = Font.mediumMonospacedSystemFont(9);
   ftL.textColor = new Color(meta.offline ? THEME.amber : THEME.textDim);
   ftL.url = getWidgetRefreshUrl();
   foot.addSpacer();
-  const ftR = foot.addText('Chạm để mở Checklist →');
+  const ftR = foot.addText('Mở Checklist →');
   ftR.font = Font.boldSystemFont(9.5);
   ftR.textColor = new Color(THEME.emeraldSoft);
 

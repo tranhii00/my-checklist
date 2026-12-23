@@ -399,23 +399,44 @@
     const res = await apiFetch('/api/vault?_t=' + Date.now(), { signal: opts.signal });
     const items = (res && res.items) || {};
 
-    const decKey = async (k) => {
+    const decryptWarnings = [];
+    let primaryAttempted = 0;
+    let primarySucceeded = 0;
+
+    const tryDecKey = async (k, isPrimary) => {
       if (!items[k] || !items[k].payload) return null;
-      return decryptEnvelope(items[k].payload, encKey);
+      if (isPrimary) primaryAttempted++;
+      try {
+        const val = await decryptEnvelope(items[k].payload, encKey);
+        if (isPrimary) primarySucceeded++;
+        return val;
+      } catch (err) {
+        decryptWarnings.push(k);
+        console.warn('[VaultClient] Bỏ qua bản ghi lỗi giải mã:', k, err && err.message ? err.message : err);
+        return null;
+      }
     };
 
     const [checklistData, gymData, sheetsData, tunnelStatus] = await Promise.all([
-      decKey('checklist_data.json'),
-      decKey('gym_data.json'),
-      decKey('sheets_data.json'),
-      decKey('tunnel_status.json')
+      tryDecKey('checklist_data.json', true),
+      tryDecKey('gym_data.json', true),
+      tryDecKey('sheets_data.json', true),
+      tryDecKey('tunnel_status.json', false)
     ]);
+
+    // Only treat as fatal key mismatch if ALL present primary records failed decryption
+    if (primaryAttempted > 0 && primarySucceeded === 0) {
+      const err = new Error('Không thể giải mã dữ liệu Vault (khóa phiên không khớp — hãy khóa và đăng nhập lại).');
+      err.code = 'DECRYPT_FAILED';
+      throw err;
+    }
 
     return {
       checklistData,
       gymData,
       sheetsData,
       tunnelStatus,
+      decryptWarnings,
       serverTime: res.serverTime || Date.now()
     };
   }
@@ -504,6 +525,7 @@
       try {
         plainObj = await decryptEnvelope(items[k].payload, oldDerived.encKey);
       } catch (_) {
+        if (k === 'tunnel_status.json') continue;
         throw new Error('Mật khẩu hiện tại không đúng (không thể giải mã dữ liệu).');
       }
       reencryptedItems[k] = {
