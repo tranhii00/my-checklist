@@ -1364,7 +1364,7 @@ function addTaskRow(parent, item, options = {}) {
 function normalizeWidgetMode(raw, fallback = 'all') {
   const s = String(raw || '').trim().toLowerCase();
   if (!s) return fallback;
-  if (s === 'needs_refresh' || s === 'notify' || s === 'notify_gym' || s === 'notify_all' || s === 'count') {
+  if (s === 'needs_refresh' || s === 'auto_refresh' || s === 'notify' || s === 'notify_gym' || s === 'notify_all' || s === 'count') {
     return s;
   }
   const hasTask = /\b(tasks?|todo|viec|việc)\b/.test(s);
@@ -2060,11 +2060,16 @@ async function main() {
     : {};
   const actionParam = String(qp.action || '').trim().toLowerCase();
 
-  const hasShortcutParam =
-    typeof args !== 'undefined' &&
-    args.shortcutParameter !== null &&
-    args.shortcutParameter !== undefined &&
-    String(args.shortcutParameter).trim() !== '';
+  const rawShortcutInput = (typeof args !== 'undefined' && args)
+    ? (args.shortcutParameter !== null && args.shortcutParameter !== undefined && String(args.shortcutParameter).trim() !== ''
+        ? args.shortcutParameter
+        : (Array.isArray(args.plainTexts) && args.plainTexts.length > 0 && String(args.plainTexts[0]).trim() !== ''
+            ? args.plainTexts[0]
+            : (Array.isArray(args.texts) && args.texts.length > 0 && String(args.texts[0]).trim() !== ''
+                ? args.texts[0]
+                : '')))
+    : '';
+  const hasShortcutParam = String(rawShortcutInput).trim() !== '';
   const isHeadlessShortcut =
     !actionParam && (
       Boolean(config.runsWithSiri) ||
@@ -2073,11 +2078,26 @@ async function main() {
     );
 
   const rawMode =
-    (isHeadlessShortcut ? args.shortcutParameter : (qp.mode || args.widgetParameter)) ||
+    (isHeadlessShortcut ? rawShortcutInput : (qp.mode || args.widgetParameter)) ||
     (isHeadlessShortcut ? 'notify' : 'all');
   const mode = normalizeWidgetMode(rawMode, isHeadlessShortcut ? 'notify' : 'all');
 
   let sess = loadSessionFromKeychain();
+
+  // --- ACTION: Làm mới Widget im lặng (dùng cho iOS mới khi không có nút Refresh All Widgets) ---
+  if (actionParam === 'auto_refresh' || mode === 'auto_refresh') {
+    clearWidgetLaunch();
+    if (!sess) return;
+    const silentRes = await fetchAndDecryptWidgetData(sess);
+    if (silentRes && silentRes.ok) {
+      const freshWidget = buildWidgetForFamily('medium', silentRes.summary, 'all', {
+        offline: silentRes.offline,
+        syncedAt: silentRes.syncedAt
+      });
+      Script.setWidget(freshWidget);
+    }
+    return;
+  }
 
   // --- ACTION: Chạm Widget để mở Web Checklist (lưu dấu mốc nhận diện lúc đóng Safari) ---
   if (actionParam === 'open_web') {
