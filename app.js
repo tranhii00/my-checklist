@@ -301,6 +301,10 @@ function hideVaultLockScreen() {
 
 function clearInMemorySensitiveState() {
   appData = { version: 1, updatedAt: 0, tasks: [], deletedIds: [] };
+  if (typeof lockSheetVaultNow === 'function') {
+    lockSheetVaultNow(true);
+  }
+  sheetVaultEnvelope = null;
   sheetsData = { activeSheetId: '', sheets: [], updatedAt: 0 };
   if (window.GymPlan) {
     gymData = window.GymPlan.getDefaultGymData();
@@ -309,10 +313,12 @@ function clearInMemorySensitiveState() {
   const pendingEl = document.getElementById('listPendingTasks');
   const completedEl = document.getElementById('listCompletedTasks');
   const sheetTbody = document.getElementById('sheetTableBody');
+  const sheetTabs = document.getElementById('sheetTabsList');
   const iframe = document.getElementById('autoFbIframe');
   if (pendingEl) pendingEl.innerHTML = '';
   if (completedEl) completedEl.innerHTML = '';
   if (sheetTbody) sheetTbody.innerHTML = '';
+  if (sheetTabs) sheetTabs.innerHTML = '';
   if (iframe) iframe.src = 'about:blank';
 }
 
@@ -482,10 +488,11 @@ function resetToDefaultData() {
 }
 
 // ==========================================
-// 4.1 SHEETS DATA MANAGEMENT & STORAGE
+// 4.1 SHEETS DATA MANAGEMENT & LAYER-2 E2EE SHEET VAULT
 // ==========================================
 const STORAGE_KEY_SHEETS = 'my_sheets_data_v1';
 const STORAGE_KEY_SHEETS_DIRTY = 'my_sheets_dirty_v1';
+const SHEET_AUTO_LOCK_MS = 5 * 60 * 1000; // Auto-lock Layer-2 Sheets after 5 min idle
 let currentActiveTab = 'checklist';
 let sheetsData = {
   activeSheetId: 'sheet_fb',
@@ -494,6 +501,111 @@ let sheetsData = {
 let sheetDebounceTimer = null;
 let sheetSearchQuery = '';
 const visiblePasswords = new Set();
+
+// RAM-ONLY Layer-2 Sheet Vault state (NEVER persisted to localStorage / sessionStorage / Cloud!)
+let sheetVaultEnvelope = null;       // { __sheetVaultV2: true, salt, iv, ct, iter, sheetCount, updatedAt }
+let memorySheetCryptoKey = null;     // Non-extractable WebCrypto AES-GCM key in RAM only
+let memorySheetSalt = '';
+let memorySheetIter = 150000;
+let sheetAutoLockTimer = null;
+let sheetAutoLockTickInterval = null;
+let sheetAutoLockDeadline = 0;
+let sheetHiddenSince = 0;
+let sheetUnlockFailCount = 0;
+let sheetUnlockLockedUntil = 0;
+let sheetVaultConfigMode = 'setup';  // 'setup' | 'change'
+let sheetEncryptChain = Promise.resolve();
+
+function isSheetLayer2Enabled() {
+  return Boolean(sheetVaultEnvelope && window.VaultClient && window.VaultClient.isSheetVaultEnvelope(sheetVaultEnvelope));
+}
+
+function isSheetLayer2Unlocked() {
+  return !isSheetLayer2Enabled() || Boolean(memorySheetCryptoKey);
+}
+
+function stopSheetAutoLockTimers() {
+  if (sheetAutoLockTimer) {
+    clearTimeout(sheetAutoLockTimer);
+    sheetAutoLockTimer = null;
+  }
+  if (sheetAutoLockTickInterval) {
+    clearInterval(sheetAutoLockTickInterval);
+    sheetAutoLockTickInterval = null;
+  }
+  sheetAutoLockDeadline = 0;
+}
+
+function updateSheetCountdownLabel() {
+  const el = document.getElementById('sheetAutoLockCountdown');
+  if (!el || !sheetAutoLockDeadline) return;
+  const remSec = Math.max(0, Math.ceil((sheetAutoLockDeadline - Date.now()) / 1000));
+  const mm = String(Math.floor(remSec / 60)).padStart(2, '0');
+  const ss = String(remSec % 60).padStart(2, '0');
+  el.textContent = `${mm}:${ss}`;
+}
+
+function touchSheetAutoLock() {
+  if (!isSheetLayer2Enabled() || !memorySheetCryptoKey) return;
+  stopSheetAutoLockTimers();
+  sheetAutoLockDeadline = Date.now() + SHEET_AUTO_LOCK_MS;
+  updateSheetCountdownLabel();
+  sheetAutoLockTimer = setTimeout(() => {
+    lockSheetVaultNow(false, '⏱️ Đã tự động khóa Bảng Tính sau 5 phút không thao tác.');
+  }, SHEET_AUTO_LOCK_MS);
+  sheetAutoLockTickInterval = setInterval(updateSheetCountdownLabel, 1000);
+}
+
+function lockSheetVaultNow(silent = false, customMsg = '') {
+  stopSheetAutoLockTimers();
+  memorySheetCryptoKey = null;
+  memorySheetSalt = '';
+  visiblePasswords.clear();
+  sheetSearchQuery = '';
+  const searchEl = document.getElementById('inputSearchSheetRows');
+  if (searchEl) searchEl.value = '';
+
+  if (isSheetLayer2Enabled()) {
+    sheetsData = { activeSheetId: '', sheets: [], updatedAt: Number(sheetVaultEnvelope?.updatedAt || 0) };
+  }
+  const sheetTbody = document.getElementById('sheetTableBody');
+  const sheetTabs = document.getElementById('sheetTabsList');
+  if (sheetTbody) sheetTbody.innerHTML = '';
+  if (sheetTabs) sheetTabs.innerHTML = '';
+
+  renderSheetVaultGateUI();
+  if (!silent) {
+    showToast(customMsg || '🔒 Đã khóa Bảng Tính & xóa sạch dữ liệu giải mã khỏi RAM!', 'info');
+  }
+}
+
+function renderSheetVaultGateUI() {
+  const gate = document.getElementById('sheetVaultLockGate');
+  const contentWrap = document.getElementById('sheetVaultContentWrap');
+  const setupBanner = document.getElementById('sheetVaultSetupBanner');
+  const activeBar = document.getElementById('sheetVaultActiveBar');
+  const footerLbl = document.getElementById('sheetSecurityFooterLabel');
+
+  const enabled = isSheetLayer2Enabled();
+  const unlocked = isSheetLayer2Unlocked();
+
+  if (enabled && !unlocked) {
+    if (gate) gate.classList.remove('hidden');
+    if (contentWrap) contentWrap.classList.add('hidden');
+    if (setupBanner) setupBanner.classList.add('hidden');
+    if (activeBar) activeBar.classList.add('hidden');
+  } else {
+    if (gate) gate.classList.add('hidden');
+    if (contentWrap) contentWrap.classList.remove('hidden');
+    if (setupBanner) setupBanner.classList.toggle('hidden', enabled);
+    if (activeBar) activeBar.classList.toggle('hidden', !enabled);
+    if (footerLbl) {
+      footerLbl.textContent = enabled ? 'Mã hóa kép 2 lớp E2EE' : 'E2EE Cloudflare D1 (1 lớp)';
+    }
+    if (enabled) updateSheetCountdownLabel();
+  }
+  refreshIcons();
+}
 
 const DEFAULT_SHEET_COLUMNS = [
   { id: 'label', name: 'Tên / Nhãn', width: 170, type: 'text' },
@@ -505,6 +617,7 @@ const DEFAULT_SHEET_COLUMNS = [
 ];
 
 function getActiveSheet() {
+  if (!isSheetLayer2Unlocked()) return null;
   if (!sheetsData || !Array.isArray(sheetsData.sheets) || sheetsData.sheets.length === 0) {
     return null;
   }
@@ -522,14 +635,22 @@ function getResolvedColumns(activeSheet) {
 }
 
 function shouldAdoptRemoteSheets(remoteSheets) {
-  if (!remoteSheets || !Array.isArray(remoteSheets.sheets)) return false;
+  if (!remoteSheets || typeof remoteSheets !== 'object') return false;
+  const isRemoteV2 = Boolean(window.VaultClient && window.VaultClient.isSheetVaultEnvelope(remoteSheets));
+  if (!isRemoteV2 && !Array.isArray(remoteSheets.sheets)) return false;
+
+  // NEVER downgrade a local Layer-2 encrypted Sheet Vault back to plaintext!
+  if (isSheetLayer2Enabled() && !isRemoteV2) return false;
+  // ALWAYS adopt a Layer-2 encrypted envelope if local is still unencrypted!
+  if (!isSheetLayer2Enabled() && isRemoteV2) return true;
+
   if (sheetDebounceTimer) return false;
 
-  const localHasSheets = Array.isArray(sheetsData?.sheets) && sheetsData.sheets.length > 0;
+  const localHasSheets = isSheetLayer2Enabled() || (Array.isArray(sheetsData?.sheets) && sheetsData.sheets.length > 0);
   if (!localHasSheets) return true;
 
   const isLocalDirty = localStorage.getItem(STORAGE_KEY_SHEETS_DIRTY) === '1';
-  const localTs = Number(sheetsData?.updatedAt || 0);
+  const localTs = Number((isSheetLayer2Enabled() ? sheetVaultEnvelope?.updatedAt : sheetsData?.updatedAt) || 0);
   const remoteTs = Number(remoteSheets?.updatedAt || 0);
 
   if (localTs > 0 && remoteTs > 0) {
@@ -540,13 +661,54 @@ function shouldAdoptRemoteSheets(remoteSheets) {
   return true;
 }
 
+async function applyIncomingRemoteSheets(remoteObj) {
+  if (!remoteObj || typeof remoteObj !== 'object') return false;
+  if (!shouldAdoptRemoteSheets(remoteObj)) return false;
+
+  const isRemoteV2 = Boolean(window.VaultClient && window.VaultClient.isSheetVaultEnvelope(remoteObj));
+  if (isRemoteV2) {
+    sheetVaultEnvelope = remoteObj;
+    // Store ONLY the encrypted Layer-2 envelope in localStorage (NEVER plaintext!)
+    localStorage.setItem(STORAGE_KEY_SHEETS, JSON.stringify(sheetVaultEnvelope));
+    localStorage.removeItem(STORAGE_KEY_SHEETS_DIRTY);
+
+    if (memorySheetCryptoKey && memorySheetSalt === remoteObj.salt) {
+      try {
+        const dec = await window.VaultClient.decryptSheetVault(remoteObj, memorySheetCryptoKey);
+        if (dec && dec.data && Array.isArray(dec.data.sheets)) {
+          sheetsData = dec.data;
+        }
+      } catch (_) {
+        lockSheetVaultNow(true);
+      }
+    } else {
+      // Locked or password rotated on another device -> keep locked & wipe any plaintext in RAM
+      lockSheetVaultNow(true);
+    }
+    return true;
+  }
+
+  // Legacy 1-layer plain sheets (before user enables Layer-2)
+  sheetsData = remoteObj;
+  saveLocalSheetsData(false);
+  localStorage.removeItem(STORAGE_KEY_SHEETS_DIRTY);
+  return true;
+}
+
 async function loadLocalSheetsData() {
   const localRaw = localStorage.getItem(STORAGE_KEY_SHEETS);
   if (localRaw) {
     try {
       const parsed = JSON.parse(localRaw);
+      if (parsed && window.VaultClient && window.VaultClient.isSheetVaultEnvelope(parsed)) {
+        sheetVaultEnvelope = parsed;
+        sheetsData = { activeSheetId: '', sheets: [], updatedAt: Number(parsed.updatedAt || 0) };
+        renderSheetVaultGateUI();
+        return;
+      }
       if (parsed && Array.isArray(parsed.sheets) && parsed.sheets.length > 0) {
         sheetsData = parsed;
+        renderSheetVaultGateUI();
         return;
       }
     } catch (e) {
@@ -567,16 +729,60 @@ async function loadLocalSheetsData() {
   } catch (err) {
     console.warn('Could not load fallback sheets_data.json:', err);
   }
+  renderSheetVaultGateUI();
+}
+
+function reencryptSheetEnvelopeLocal() {
+  if (!isSheetLayer2Enabled() || !memorySheetCryptoKey || !window.VaultClient) {
+    return Promise.resolve(sheetVaultEnvelope);
+  }
+  const snapshot = JSON.parse(JSON.stringify(sheetsData));
+  const key = memorySheetCryptoKey;
+  const salt = memorySheetSalt;
+  const iter = memorySheetIter;
+  sheetEncryptChain = sheetEncryptChain.then(async () => {
+    const env = await window.VaultClient.encryptSheetVault(snapshot, key, salt, iter);
+    sheetVaultEnvelope = env;
+    localStorage.setItem(STORAGE_KEY_SHEETS, JSON.stringify(env));
+    return env;
+  }).catch((err) => {
+    console.error('[SheetVaultV2] Local re-encrypt error:', err);
+    return sheetVaultEnvelope;
+  });
+  return sheetEncryptChain;
 }
 
 function saveLocalSheetsData(touchTimestamp = true) {
   if (touchTimestamp) {
     sheetsData.updatedAt = Date.now();
   }
+  if (isSheetLayer2Enabled()) {
+    // NEVER write plaintext sheetsData to localStorage when Layer-2 is active!
+    if (memorySheetCryptoKey) {
+      touchSheetAutoLock();
+      reencryptSheetEnvelopeLocal();
+    }
+    return;
+  }
   localStorage.setItem(STORAGE_KEY_SHEETS, JSON.stringify(sheetsData));
 }
 
+async function getSheetsPayloadForCloud() {
+  if (isSheetLayer2Enabled()) {
+    if (memorySheetCryptoKey) {
+      return await reencryptSheetEnvelopeLocal();
+    }
+    return sheetVaultEnvelope;
+  }
+  if (sheetsData && Array.isArray(sheetsData.sheets) && sheetsData.sheets.length > 0) {
+    if (!sheetsData.updatedAt) sheetsData.updatedAt = Date.now();
+    return sheetsData;
+  }
+  return null;
+}
+
 function triggerCloudSheetsSync() {
+  if (isSheetLayer2Enabled() && !memorySheetCryptoKey) return;
   saveLocalSheetsData(true);
   localStorage.setItem(STORAGE_KEY_SHEETS_DIRTY, '1');
   if (!cloudConfig.autoSync) return;
@@ -595,9 +801,8 @@ async function pushCloudSheetsData(isManual = false, options = {}) {
   }
   if (!window.VaultClient || !window.VaultClient.isUnlocked()) return;
 
-  if (!sheetsData.updatedAt) {
-    sheetsData.updatedAt = Date.now();
-  }
+  const payloadObj = await getSheetsPayloadForCloud();
+  if (!payloadObj) return;
 
   const btnSpin = document.getElementById('iconSaveSheetSpin');
   if (btnSpin) btnSpin.classList.add('animate-spin');
@@ -605,12 +810,13 @@ async function pushCloudSheetsData(isManual = false, options = {}) {
   try {
     setSyncStatusUI('syncing');
     await window.VaultClient.putEncryptedFiles(
-      { 'sheets_data.json': sheetsData },
+      { 'sheets_data.json': payloadObj },
       { keepalive: Boolean(options && options.keepalive) }
     );
     localStorage.removeItem(STORAGE_KEY_SHEETS_DIRTY);
-    setSyncStatusUI('synced', '🔒 Đã mã hóa & lưu Sheet');
-    if (isManual) showToast('🔒 Đã mã hóa AES-256 & lưu Sheet lên Cloudflare D1!', 'success');
+    const lbl = isSheetLayer2Enabled() ? '🔒 Đã mã hóa kép 2 lớp & lưu' : '🔒 Đã mã hóa & lưu Sheet';
+    setSyncStatusUI('synced', lbl);
+    if (isManual) showToast(isSheetLayer2Enabled() ? '🔒 Đã mã hóa kép 2 lớp AES-256 & lưu Sheet lên D1!' : '🔒 Đã mã hóa AES-256 & lưu Sheet lên Cloudflare D1!', 'success');
   } catch (e) {
     if (e && e.status === 401) {
       handleUnauthorizedVaultError();
@@ -828,13 +1034,11 @@ async function fetchCloudData(isManual = false) {
     setSyncStatusUI('syncing');
     const vaultRes = await window.VaultClient.fetchAllDecrypted();
 
-    // Sync Sheets Data
+    // Sync Sheets Data (supports both Layer-2 E2EE __sheetVaultV2 and legacy 1-layer)
     let needSheetsPush = localStorage.getItem(STORAGE_KEY_SHEETS_DIRTY) === '1';
-    if (vaultRes.sheetsData && Array.isArray(vaultRes.sheetsData.sheets)) {
-      if (shouldAdoptRemoteSheets(vaultRes.sheetsData)) {
-        sheetsData = vaultRes.sheetsData;
-        saveLocalSheetsData(false);
-        localStorage.removeItem(STORAGE_KEY_SHEETS_DIRTY);
+    if (vaultRes.sheetsData && typeof vaultRes.sheetsData === 'object') {
+      const adopted = await applyIncomingRemoteSheets(vaultRes.sheetsData);
+      if (adopted) {
         needSheetsPush = false;
         if (currentActiveTab === 'sheets') {
           renderSheetsView();
@@ -996,9 +1200,11 @@ async function pushCloudData(isManual = false, options = {}) {
       'checklist_data.json': appData
     };
     const sheetsDirty = localStorage.getItem(STORAGE_KEY_SHEETS_DIRTY) === '1';
-    if ((isManual || sheetsDirty) && sheetsData && Array.isArray(sheetsData.sheets) && sheetsData.sheets.length > 0) {
-      if (!sheetsData.updatedAt) sheetsData.updatedAt = Date.now();
-      filesPayload['sheets_data.json'] = sheetsData;
+    if (isManual || sheetsDirty) {
+      const sheetPayload = await getSheetsPayloadForCloud();
+      if (sheetPayload) {
+        filesPayload['sheets_data.json'] = sheetPayload;
+      }
     }
     const gymDirty = localStorage.getItem(STORAGE_KEY_GYM_DIRTY) === '1';
     if ((isManual || gymDirty) && window.GymPlan && gymData && typeof gymData === 'object') {
@@ -3574,6 +3780,11 @@ function saveKeyLiftWeekWeight(exerciseId, rawVal) {
 
 async function syncGymToSheets() {
   if (!window.GymPlan) return;
+  if (isSheetLayer2Enabled() && !isSheetLayer2Unlocked()) {
+    showToast('🔒 Bảng Tính đang khóa Lớp 2 — hãy mở khóa tab Bảng Tính trước rồi bấm đồng bộ lại.', 'info');
+    if (typeof switchTab === 'function') switchTab('sheets');
+    return;
+  }
   const btn = document.getElementById('btnGymSyncToSheets');
   if (btn) btn.disabled = true;
 
@@ -4478,12 +4689,9 @@ async function loadAndRenderSheetsTab() {
 
     const vaultRes = await window.VaultClient.fetchAllDecrypted({ signal: controller.signal });
     const parsed = vaultRes && vaultRes.sheetsData;
-    if (parsed && Array.isArray(parsed.sheets)) {
-      if (shouldAdoptRemoteSheets(parsed)) {
-        sheetsData = parsed;
-        saveLocalSheetsData(false);
-        localStorage.removeItem(STORAGE_KEY_SHEETS_DIRTY);
-      } else if (!sheetDebounceTimer) {
+    if (parsed && typeof parsed === 'object') {
+      const adopted = await applyIncomingRemoteSheets(parsed);
+      if (!adopted && !sheetDebounceTimer) {
         pushCloudSheetsData(false);
       }
     }
@@ -4508,12 +4716,14 @@ async function loadAndRenderSheetsTab() {
       return;
     }
     console.warn('[Sheets] Vault fetch failed/timed out:', err.message);
-    if (!sheetsData || !Array.isArray(sheetsData.sheets) || sheetsData.sheets.length === 0) {
+    if (!isSheetLayer2Enabled() && (!sheetsData || !Array.isArray(sheetsData.sheets) || sheetsData.sheets.length === 0)) {
       const localRaw = localStorage.getItem(STORAGE_KEY_SHEETS);
       if (localRaw) {
         try {
           const parsed = JSON.parse(localRaw);
-          if (parsed && Array.isArray(parsed.sheets)) {
+          if (parsed && window.VaultClient && window.VaultClient.isSheetVaultEnvelope(parsed)) {
+            sheetVaultEnvelope = parsed;
+          } else if (parsed && Array.isArray(parsed.sheets)) {
             sheetsData = parsed;
           }
         } catch (_) {}
@@ -4533,6 +4743,15 @@ async function loadAndRenderSheetsTab() {
 }
 
 function renderSheetsView() {
+  renderSheetVaultGateUI();
+  if (isSheetLayer2Enabled() && !isSheetLayer2Unlocked()) {
+    const tbody = document.getElementById('sheetTableBody');
+    const tabsContainer = document.getElementById('sheetTabsList');
+    if (tbody) tbody.innerHTML = '';
+    if (tabsContainer) tabsContainer.innerHTML = '';
+    return;
+  }
+
   const activeSheet = getActiveSheet();
   const columns = getResolvedColumns(activeSheet);
   const colSpan = columns.length + 2;
@@ -5664,6 +5883,234 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnNewSheet = document.getElementById('btnAddNewSheet');
   if (btnNewSheet) btnNewSheet.onclick = () => openAddSheetModal();
 
+  // --- Layer-2 Sheet Vault Lock / Unlock / Setup / Change Password ---
+  const openSheetVaultConfigModal = (mode) => {
+    sheetVaultConfigMode = mode === 'change' ? 'change' : 'setup';
+    const modal = document.getElementById('modalSheetVaultConfig');
+    const titleEl = document.getElementById('modalSheetVaultConfigTitle');
+    const curWrap = document.getElementById('wrapSheetVaultCurrentPwd');
+    const curInput = document.getElementById('inputSheetVaultCurrentPwd');
+    const newInput = document.getElementById('inputSheetVaultNewPwd');
+    const confInput = document.getElementById('inputSheetVaultConfirmPwd');
+    const submitTxt = document.getElementById('btnSubmitSheetVaultConfigText');
+    const msgEl = document.getElementById('sheetVaultConfigMsg');
+
+    if (titleEl) {
+      titleEl.textContent = sheetVaultConfigMode === 'change'
+        ? 'Đổi Mật khẩu Lớp 2 cho Sheet'
+        : 'Bật Mật khẩu Lớp 2 cho Sheet';
+    }
+    if (curWrap) curWrap.classList.toggle('hidden', sheetVaultConfigMode !== 'change');
+    if (curInput) {
+      curInput.value = '';
+      curInput.required = sheetVaultConfigMode === 'change';
+    }
+    if (newInput) newInput.value = '';
+    if (confInput) confInput.value = '';
+    if (submitTxt) {
+      submitTxt.textContent = sheetVaultConfigMode === 'change' ? 'Đổi & Mã hóa lại' : 'Mã hóa & Bật khóa';
+    }
+    if (msgEl) {
+      msgEl.textContent = '';
+      msgEl.classList.add('hidden');
+    }
+    if (modal) {
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      refreshIcons();
+      setTimeout(() => (sheetVaultConfigMode === 'change' ? curInput : newInput)?.focus(), 60);
+    }
+  };
+
+  const closeSheetVaultConfigModal = () => {
+    const modal = document.getElementById('modalSheetVaultConfig');
+    if (modal) {
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+    ['inputSheetVaultCurrentPwd', 'inputSheetVaultNewPwd', 'inputSheetVaultConfirmPwd'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+  };
+
+  const btnOpenSheetSetup = document.getElementById('btnOpenSheetVaultSetup');
+  if (btnOpenSheetSetup) btnOpenSheetSetup.onclick = () => openSheetVaultConfigModal('setup');
+
+  const btnOpenSheetChange = document.getElementById('btnOpenSheetVaultChange');
+  if (btnOpenSheetChange) btnOpenSheetChange.onclick = () => openSheetVaultConfigModal('change');
+
+  const btnLockSheetNow = document.getElementById('btnLockSheetVaultNow');
+  if (btnLockSheetNow) btnLockSheetNow.onclick = () => lockSheetVaultNow(false);
+
+  const btnCloseSheetCfg = document.getElementById('btnCloseSheetVaultConfig');
+  if (btnCloseSheetCfg) btnCloseSheetCfg.onclick = closeSheetVaultConfigModal;
+
+  const btnCancelSheetCfg = document.getElementById('btnCancelSheetVaultConfig');
+  if (btnCancelSheetCfg) btnCancelSheetCfg.onclick = closeSheetVaultConfigModal;
+
+  const btnToggleSheetUnlockEye = document.getElementById('btnToggleSheetUnlockPwd');
+  if (btnToggleSheetUnlockEye) {
+    btnToggleSheetUnlockEye.onclick = () => {
+      const inp = document.getElementById('inputSheetVaultUnlockPwd');
+      if (!inp) return;
+      inp.type = inp.type === 'password' ? 'text' : 'password';
+    };
+  }
+
+  const formSheetUnlock = document.getElementById('formSheetVaultUnlock');
+  if (formSheetUnlock) {
+    formSheetUnlock.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const inp = document.getElementById('inputSheetVaultUnlockPwd');
+      const errEl = document.getElementById('sheetVaultUnlockError');
+      const btn = document.getElementById('btnSubmitSheetVaultUnlock');
+      const btnTxt = document.getElementById('btnSubmitSheetVaultUnlockText');
+
+      const showUnlockErr = (msg) => {
+        if (!errEl) return;
+        errEl.textContent = msg;
+        errEl.classList.remove('hidden');
+      };
+
+      if (Date.now() < sheetUnlockLockedUntil) {
+        const waitSec = Math.ceil((sheetUnlockLockedUntil - Date.now()) / 1000);
+        showUnlockErr(`Bạn nhập sai quá nhiều lần. Vui lòng thử lại sau ${waitSec} giây.`);
+        return;
+      }
+
+      const pwd = (inp ? inp.value : '').trim();
+      if (!pwd || !isSheetLayer2Enabled()) return;
+
+      if (errEl) errEl.classList.add('hidden');
+      if (btn) btn.disabled = true;
+      if (btnTxt) btnTxt.textContent = 'Đang giải mã (PBKDF2 150k)...';
+
+      try {
+        const res = await window.VaultClient.decryptSheetVault(sheetVaultEnvelope, pwd);
+        if (!res || !res.data || !Array.isArray(res.data.sheets)) {
+          throw new Error('Dữ liệu giải mã không hợp lệ.');
+        }
+        memorySheetCryptoKey = res.key;
+        memorySheetSalt = res.salt;
+        memorySheetIter = res.iter;
+        sheetsData = res.data;
+        sheetUnlockFailCount = 0;
+        sheetUnlockLockedUntil = 0;
+        if (inp) {
+          inp.value = '';
+          inp.type = 'password';
+        }
+        touchSheetAutoLock();
+        renderSheetsView();
+        showToast('🔓 Đã mở khóa Bảng Tính Lớp 2 (tự khóa sau 5 phút)!', 'success');
+      } catch (_) {
+        sheetUnlockFailCount++;
+        let backoffSec = 0;
+        if (sheetUnlockFailCount >= 5) backoffSec = 30;
+        else if (sheetUnlockFailCount === 4) backoffSec = 15;
+        else if (sheetUnlockFailCount === 3) backoffSec = 5;
+        if (backoffSec > 0) {
+          sheetUnlockLockedUntil = Date.now() + backoffSec * 1000;
+          showUnlockErr(`Sai mật khẩu Lớp 2 (${sheetUnlockFailCount} lần). Tạm khóa ${backoffSec} giây.`);
+        } else {
+          showUnlockErr('Mật khẩu Lớp 2 không đúng — không thể giải mã Bảng Tính.');
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+        if (btnTxt) btnTxt.textContent = 'Mở khóa Bảng Tính';
+      }
+    });
+  }
+
+  const formSheetVaultConfig = document.getElementById('formSheetVaultConfig');
+  if (formSheetVaultConfig) {
+    formSheetVaultConfig.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const curPwd = (document.getElementById('inputSheetVaultCurrentPwd')?.value || '').trim();
+      const newPwd = (document.getElementById('inputSheetVaultNewPwd')?.value || '').trim();
+      const confPwd = (document.getElementById('inputSheetVaultConfirmPwd')?.value || '').trim();
+      const msgEl = document.getElementById('sheetVaultConfigMsg');
+      const btn = document.getElementById('btnSubmitSheetVaultConfig');
+      const btnTxt = document.getElementById('btnSubmitSheetVaultConfigText');
+
+      const showCfgMsg = (text, isErr) => {
+        if (!msgEl) return;
+        msgEl.textContent = text;
+        msgEl.className = isErr
+          ? 'text-xs font-medium rounded-xl px-3 py-2 text-rose-300 bg-rose-500/15 border border-rose-500/30'
+          : 'text-xs font-medium rounded-xl px-3 py-2 text-emerald-300 bg-emerald-500/15 border border-emerald-500/30';
+        msgEl.classList.remove('hidden');
+      };
+
+      if (newPwd.length < 6) {
+        showCfgMsg('Mật khẩu Lớp 2 phải dài tối thiểu 6 ký tự.', true);
+        return;
+      }
+      if (newPwd !== confPwd) {
+        showCfgMsg('Xác nhận mật khẩu Lớp 2 không khớp.', true);
+        return;
+      }
+
+      if (btn) btn.disabled = true;
+      if (btnTxt) btnTxt.textContent = 'Đang mã hóa AES-256...';
+
+      try {
+        if (sheetVaultConfigMode === 'change') {
+          if (!curPwd) throw new Error('Vui lòng nhập mật khẩu Lớp 2 hiện tại.');
+          try {
+            await window.VaultClient.decryptSheetVault(sheetVaultEnvelope, curPwd);
+          } catch (_) {
+            throw new Error('Mật khẩu Lớp 2 hiện tại không đúng.');
+          }
+        }
+
+        if (!Array.isArray(sheetsData.sheets)) sheetsData.sheets = [];
+        sheetsData.updatedAt = Date.now();
+
+        const created = await window.VaultClient.createSheetVault(sheetsData, newPwd);
+        sheetVaultEnvelope = created.envelope;
+        memorySheetCryptoKey = created.key;
+        memorySheetSalt = created.salt;
+        memorySheetIter = created.iter;
+
+        // Immediately overwrite localStorage with ONLY the encrypted Layer-2 envelope (zero plaintext!)
+        localStorage.setItem(STORAGE_KEY_SHEETS, JSON.stringify(sheetVaultEnvelope));
+        localStorage.setItem(STORAGE_KEY_SHEETS_DIRTY, '1');
+        touchSheetAutoLock();
+
+        await pushCloudSheetsData(false);
+        closeSheetVaultConfigModal();
+        renderSheetsView();
+        showToast(
+          sheetVaultConfigMode === 'change'
+            ? '🔒 Đã đổi Mật khẩu Lớp 2 & mã hóa lại toàn bộ Bảng Tính!'
+            : '🛡️ Đã bật Khóa Lớp 2 E2EE cho toàn bộ Bảng Tính!',
+          'success'
+        );
+      } catch (err) {
+        showCfgMsg(err?.message || 'Lỗi mã hóa Lớp 2.', true);
+      } finally {
+        if (btn) btn.disabled = false;
+        if (btnTxt) {
+          btnTxt.textContent = sheetVaultConfigMode === 'change' ? 'Đổi & Mã hóa lại' : 'Mã hóa & Bật khóa';
+        }
+      }
+    });
+  }
+
+  // Reset Layer-2 5-minute idle timer when interacting inside unlocked Sheets view
+  const viewSheetsEl = document.getElementById('viewSheets');
+  if (viewSheetsEl) {
+    ['click', 'input', 'keydown'].forEach((evName) => {
+      viewSheetsEl.addEventListener(evName, () => {
+        if (isSheetLayer2Enabled() && memorySheetCryptoKey) {
+          touchSheetAutoLock();
+        }
+      }, { passive: true });
+    });
+  }
+
   // Sheet Row Modal Form submit (collect dynamic fields & preserve non-column fields like profileId)
   const formSheetRow = document.getElementById('formSheetRow');
   if (formSheetRow) {
@@ -5868,7 +6315,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const preloadIosWidgetCode = () => {
     if (cachedIosWidgetCode) return Promise.resolve(cachedIosWidgetCode);
     if (loadingIosWidgetPromise) return loadingIosWidgetPromise;
-    loadingIosWidgetPromise = fetch('./ios-widget/ChecklistWidget.js?v=20261223_v23', { cache: 'no-store' })
+    loadingIosWidgetPromise = fetch('./ios-widget/ChecklistWidget.js?v=20261223_v24', { cache: 'no-store' })
       .then((res) => {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.text();
@@ -6228,6 +6675,18 @@ document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       flushPendingSync();
+      if (isSheetLayer2Enabled() && memorySheetCryptoKey) {
+        sheetHiddenSince = Date.now();
+      }
+    } else if (document.visibilityState === 'visible') {
+      if (sheetHiddenSince > 0 && isSheetLayer2Enabled() && memorySheetCryptoKey) {
+        if (Date.now() - sheetHiddenSince >= 60 * 1000) {
+          lockSheetVaultNow(false, '🔒 Đã tự động khóa Bảng Tính sau khi bạn rời ứng dụng.');
+        } else {
+          updateSheetCountdownLabel();
+        }
+      }
+      sheetHiddenSince = 0;
     }
   });
 

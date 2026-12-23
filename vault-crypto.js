@@ -557,6 +557,107 @@
     return { ok: true, updatedAt: now };
   }
 
+  // =========================================================================
+  // LAYER-2 INDEPENDENT SHEET VAULT E2EE (RAM-only non-extractable key!)
+  // Encrypts sheets_data.json inside an inner AES-256-GCM envelope with its
+  // own PBKDF2-SHA256 (150k iters) password. Neither the password nor the key
+  // is EVER stored in GitHub, Cloudflare, localStorage, or sessionStorage.
+  // =========================================================================
+  const SHEET_VAULT_ITERS = 150000;
+
+  function isSheetVaultEnvelope(obj) {
+    return Boolean(
+      obj &&
+      typeof obj === 'object' &&
+      obj.__sheetVaultV2 === true &&
+      obj.alg === 'AES-256-GCM' &&
+      typeof obj.salt === 'string' &&
+      obj.salt.length >= 16 &&
+      typeof obj.iv === 'string' &&
+      typeof obj.ct === 'string'
+    );
+  }
+
+  async function deriveSheetKey(sheetPassword, saltHex, iterations) {
+    const pwdStr = String(sheetPassword || '');
+    if (!pwdStr) throw new Error('Vui lòng nhập mật khẩu Lớp 2 cho Bảng Tính.');
+    const iters = Math.max(SHEET_VAULT_ITERS, Number(iterations) || SHEET_VAULT_ITERS);
+    const saltLower = String(saltHex || '').trim().toLowerCase();
+    const c = getSubtle();
+    const baseKey = await c.subtle.importKey(
+      'raw',
+      textEncoder.encode(pwdStr),
+      'PBKDF2',
+      false,
+      ['deriveKey']
+    );
+    // extractable = false -> key CANNOT be exported from WebCrypto RAM!
+    return c.subtle.deriveKey(
+      {
+        name: 'PBKDF2',
+        salt: textEncoder.encode('sheet-vault-v2:' + saltLower),
+        iterations: iters,
+        hash: 'SHA-256'
+      },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    );
+  }
+
+  async function encryptSheetVault(plainSheetsObj, sheetKey, saltHex, iterations) {
+    const iters = Math.max(SHEET_VAULT_ITERS, Number(iterations) || SHEET_VAULT_ITERS);
+    const c = getSubtle();
+    const iv = new Uint8Array(12);
+    c.getRandomValues(iv);
+    const updatedAt = Number(plainSheetsObj && plainSheetsObj.updatedAt) || Date.now();
+    const cleanObj = Object.assign({}, plainSheetsObj, { updatedAt });
+    const plainBytes = textEncoder.encode(JSON.stringify(cleanObj));
+    const ctBuf = await c.subtle.encrypt({ name: 'AES-GCM', iv }, sheetKey, plainBytes);
+    return {
+      __sheetVaultV2: true,
+      v: 2,
+      alg: 'AES-256-GCM',
+      kdf: 'PBKDF2-SHA256',
+      iter: iters,
+      salt: String(saltHex || '').trim().toLowerCase(),
+      iv: bytesToBase64(iv),
+      ct: bytesToBase64(new Uint8Array(ctBuf)),
+      sheetCount: Array.isArray(cleanObj.sheets) ? cleanObj.sheets.length : 0,
+      updatedAt
+    };
+  }
+
+  async function decryptSheetVault(envelope, passwordOrKey) {
+    if (!isSheetVaultEnvelope(envelope)) {
+      throw new Error('Gói dữ liệu Sheet Lớp 2 không hợp lệ.');
+    }
+    const iters = Math.max(SHEET_VAULT_ITERS, Number(envelope.iter) || SHEET_VAULT_ITERS);
+    const key = typeof passwordOrKey === 'string'
+      ? await deriveSheetKey(passwordOrKey, envelope.salt, iters)
+      : passwordOrKey;
+    if (!key) throw new Error('Thiếu khóa giải mã Sheet Lớp 2.');
+    const c = getSubtle();
+    const iv = base64ToBytes(envelope.iv);
+    const ct = base64ToBytes(envelope.ct);
+    const plainBuf = await c.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+    const data = JSON.parse(textDecoder.decode(plainBuf));
+    return { data, key, salt: envelope.salt, iter: iters };
+  }
+
+  async function createSheetVault(plainSheetsObj, newSheetPassword) {
+    const pwdStr = String(newSheetPassword || '');
+    if (pwdStr.length < 6) {
+      throw new Error('Mật khẩu Lớp 2 phải dài tối thiểu 6 ký tự (nên từ 10 ký tự trở lên).');
+    }
+    const salt = randomHex(32);
+    const iter = SHEET_VAULT_ITERS;
+    const key = await deriveSheetKey(pwdStr, salt, iter);
+    const envelope = await encryptSheetVault(plainSheetsObj, key, salt, iter);
+    return { envelope, key, salt, iter };
+  }
+
   const VaultClient = {
     DEFAULT_API_URL,
     ALLOWED_KEYS,
@@ -567,6 +668,11 @@
     deriveKeys,
     encryptEnvelope,
     decryptEnvelope,
+    isSheetVaultEnvelope,
+    deriveSheetKey,
+    encryptSheetVault,
+    decryptSheetVault,
+    createSheetVault,
     login,
     verifySession,
     fetchAllDecrypted,

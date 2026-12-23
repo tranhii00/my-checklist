@@ -1361,8 +1361,23 @@ function addTaskRow(parent, item, options = {}) {
   return row;
 }
 
+function normalizeWidgetMode(raw, fallback = 'all') {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return fallback;
+  if (s === 'needs_refresh' || s === 'notify' || s === 'notify_gym' || s === 'notify_all' || s === 'count') {
+    return s;
+  }
+  const hasTask = /\b(tasks?|todo|viec|việc)\b/.test(s);
+  const hasGym = /\b(gym|workout|tap|tập)\b/.test(s);
+  if ((hasTask && hasGym) || s === 'all' || s === 'both') return 'all';
+  if (hasGym) return 'gym';
+  if (hasTask) return 'tasks';
+  if (/\b(overdue|late|tre|trễ|quá hạn)\b/.test(s)) return 'overdue';
+  return s;
+}
+
 function getFilteredItems(summary, mode) {
-  const m = String(mode || 'all').trim().toLowerCase();
+  const m = normalizeWidgetMode(mode, 'all');
   if (m === 'gym') {
     return summary.gym.pending.map((g) => ({ ...g, isGym: true }));
   }
@@ -2057,10 +2072,10 @@ async function main() {
       hasShortcutParam
     );
 
-  const mode = String(
+  const rawMode =
     (isHeadlessShortcut ? args.shortcutParameter : (qp.mode || args.widgetParameter)) ||
-    (isHeadlessShortcut ? 'notify' : 'all')
-  ).trim().toLowerCase();
+    (isHeadlessShortcut ? 'notify' : 'all');
+  const mode = normalizeWidgetMode(rawMode, isHeadlessShortcut ? 'notify' : 'all');
 
   let sess = loadSessionFromKeychain();
 
