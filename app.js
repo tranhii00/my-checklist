@@ -1524,12 +1524,35 @@ function moveAllPendingToToday() {
   triggerCloudSync();
 }
 
+const STORAGE_KEY_OVERDUE_DISMISSED = 'my_checklist_overdue_dismissed_date';
+let overduePanelExpanded = false;
+let overdueConfirmDeleteAllUntil = 0;
+
+function isOverduePersonalTask(t, todayStr) {
+  if (!t || t.completed || t.gymType === 'exercise') return false;
+  const d = getTaskDate(t);
+  return Boolean(d) && d < todayStr;
+}
+
+function getOverduePersonalTasks(todayStr) {
+  const today = todayStr || getTodayDateStr();
+  return (appData.tasks || [])
+    .filter(t => isOverduePersonalTask(t, today))
+    .sort((a, b) => (getTaskDate(b) || '').localeCompare(getTaskDate(a) || ''));
+}
+
+function getPastUnfinishedGymTasks(todayStr) {
+  const today = todayStr || getTodayDateStr();
+  return (appData.tasks || []).filter(t => {
+    if (!t || t.completed || t.gymType !== 'exercise') return false;
+    const d = getTaskDate(t);
+    return Boolean(d) && d < today;
+  });
+}
+
 function moveAllOverdueToToday() {
   const today = getTodayDateStr();
-  const overdueTasks = appData.tasks.filter(t => {
-    const d = getTaskDate(t);
-    return d && d < today && !t.completed;
-  });
+  const overdueTasks = getOverduePersonalTasks(today);
   if (overdueTasks.length === 0) {
     showToast('Không có công việc quá hạn nào!', 'info');
     return;
@@ -1542,11 +1565,97 @@ function moveAllOverdueToToday() {
     task.updatedAt = now;
   });
   appData.updatedAt = now;
+  overduePanelExpanded = false;
 
   showToast(`Đã dời ${overdueTasks.length} việc quá hạn về hôm nay (${formatShortVNDate(today)})!`, 'success');
   saveLocalData();
   renderApp();
   triggerCloudSync();
+}
+
+function moveSingleTaskToToday(taskId) {
+  const today = getTodayDateStr();
+  const task = (appData.tasks || []).find(t => t.id === taskId);
+  if (!task) return;
+  const now = Date.now();
+  task.date = today;
+  task.dateKey = today;
+  task.updatedAt = now;
+  appData.updatedAt = now;
+  showToast(`Đã dời "${task.title}" về hôm nay!`, 'success');
+  saveLocalData();
+  renderApp();
+  triggerCloudSync();
+}
+
+function markAllOverdueCompleted() {
+  const today = getTodayDateStr();
+  const overdueTasks = getOverduePersonalTasks(today);
+  if (overdueTasks.length === 0) {
+    showToast('Không có việc quá hạn nào!', 'info');
+    return;
+  }
+  const now = Date.now();
+  overdueTasks.forEach(task => {
+    task.completed = true;
+    task.completedAt = now;
+    task.updatedAt = now;
+  });
+  appData.updatedAt = now;
+  overduePanelExpanded = false;
+  showToast(`✓ Đã đánh dấu xong ${overdueTasks.length} việc quá hạn!`, 'success');
+  saveLocalData();
+  renderApp();
+  triggerCloudSync();
+}
+
+function deleteAllOverdueTasks() {
+  const today = getTodayDateStr();
+  const overdueTasks = getOverduePersonalTasks(today);
+  if (overdueTasks.length === 0) {
+    showToast('Không có việc quá hạn nào!', 'info');
+    return;
+  }
+  const idSet = new Set(overdueTasks.map(t => t.id));
+  if (!Array.isArray(appData.deletedIds)) appData.deletedIds = [];
+  idSet.forEach(id => {
+    if (!appData.deletedIds.includes(id)) appData.deletedIds.push(id);
+  });
+  appData.tasks = (appData.tasks || []).filter(t => !idSet.has(t.id));
+  appData.updatedAt = Date.now();
+  overduePanelExpanded = false;
+  overdueConfirmDeleteAllUntil = 0;
+  showToast(`🗑 Đã xóa gọn ${idSet.size} việc quá hạn!`, 'info');
+  saveLocalData();
+  renderApp();
+  triggerCloudSync();
+}
+
+function cleanupPastUnfinishedGymTasks() {
+  const today = getTodayDateStr();
+  const oldGym = getPastUnfinishedGymTasks(today);
+  if (oldGym.length === 0) {
+    showToast('Không còn bài Gym cũ chưa tick!', 'info');
+    return;
+  }
+  const idSet = new Set(oldGym.map(t => t.id));
+  if (!Array.isArray(appData.deletedIds)) appData.deletedIds = [];
+  idSet.forEach(id => {
+    if (!appData.deletedIds.includes(id)) appData.deletedIds.push(id);
+  });
+  appData.tasks = (appData.tasks || []).filter(t => !idSet.has(t.id));
+  appData.updatedAt = Date.now();
+  showToast(`🧹 Đã dọn ${idSet.size} bài Gym cũ chưa tick!`, 'success');
+  saveLocalData();
+  renderApp();
+  triggerCloudSync();
+}
+
+function dismissOverdueBannerToday() {
+  localStorage.setItem(STORAGE_KEY_OVERDUE_DISMISSED, getTodayDateStr());
+  overduePanelExpanded = false;
+  renderOverdueBanner();
+  showToast('Đã ẩn thanh quá hạn trong hôm nay (vẫn xem được trong Toàn bộ).', 'info');
 }
 
 function deleteTask(taskId) {
@@ -1737,11 +1846,11 @@ function renderDateChips() {
       btn.setAttribute('data-chip-date', dateStr);
 
       if (isSelected) {
-        btn.className = 'date-chip flex-shrink-0 flex flex-col items-center justify-center h-[54px] min-w-[66px] px-2.5 py-1.5 rounded-xl whitespace-nowrap bg-emerald-600/20 border border-emerald-400 ring-1 ring-emerald-400/30 text-emerald-300 font-bold active:scale-95 transition-colors';
+        btn.className = 'date-chip flex-shrink-0 flex flex-col items-center justify-center h-[60px] min-w-[66px] px-2.5 py-1.5 rounded-xl whitespace-nowrap bg-emerald-600/20 border border-emerald-400 ring-1 ring-emerald-400/30 text-emerald-300 font-bold active:scale-95 transition-colors';
       } else if (isToday) {
-        btn.className = 'date-chip flex-shrink-0 flex flex-col items-center justify-center h-[54px] min-w-[66px] px-2.5 py-1.5 rounded-xl whitespace-nowrap bg-slate-900/90 border border-emerald-500/40 hover:border-emerald-400 text-emerald-300 transition-colors active:scale-95';
+        btn.className = 'date-chip flex-shrink-0 flex flex-col items-center justify-center h-[60px] min-w-[66px] px-2.5 py-1.5 rounded-xl whitespace-nowrap bg-slate-900/90 border border-emerald-500/40 hover:border-emerald-400 text-emerald-300 transition-colors active:scale-95';
       } else {
-        btn.className = 'date-chip flex-shrink-0 flex flex-col items-center justify-center h-[54px] min-w-[66px] px-2.5 py-1.5 rounded-xl whitespace-nowrap bg-slate-900/90 border border-white/[0.08] hover:border-slate-600 text-slate-400 hover:text-slate-200 transition-colors active:scale-95';
+        btn.className = 'date-chip flex-shrink-0 flex flex-col items-center justify-center h-[60px] min-w-[66px] px-2.5 py-1.5 rounded-xl whitespace-nowrap bg-slate-900/90 border border-white/[0.08] hover:border-slate-600 text-slate-400 hover:text-slate-200 transition-colors active:scale-95';
       }
 
       const labelSpan = document.createElement('span');
@@ -1795,10 +1904,10 @@ function renderDateChips() {
   if (customChip) {
     if (!isWithinDefaultWindow || !stripDates.includes(selectedDate)) {
       customChip.textContent = formatShortVNDate(selectedDate);
-      customChip.parentElement.className = 'date-chip flex-shrink-0 flex flex-col items-center justify-center h-[54px] px-2 rounded-xl bg-cyan-600/20 border border-cyan-400 ring-1 ring-cyan-400/30 text-cyan-300 font-bold min-w-[60px] whitespace-nowrap relative cursor-pointer transition-colors active:scale-95';
+      customChip.parentElement.className = 'date-chip flex-shrink-0 flex flex-col items-center justify-center h-[60px] px-2 rounded-xl bg-cyan-600/20 border border-cyan-400 ring-1 ring-cyan-400/30 text-cyan-300 font-bold min-w-[54px] whitespace-nowrap relative cursor-pointer transition-colors active:scale-95';
     } else {
-      customChip.textContent = 'Chọn ngày';
-      customChip.parentElement.className = 'date-chip flex-shrink-0 flex flex-col items-center justify-center h-[54px] px-2 rounded-xl bg-slate-900/90 border border-white/[0.08] hover:border-emerald-500/50 cursor-pointer transition-colors active:scale-95 min-w-[60px] whitespace-nowrap relative';
+      customChip.textContent = 'Lịch';
+      customChip.parentElement.className = 'date-chip flex-shrink-0 flex flex-col items-center justify-center h-[60px] px-2 rounded-xl bg-slate-900/90 border border-white/[0.08] hover:border-emerald-500/50 cursor-pointer transition-colors active:scale-95 min-w-[54px] whitespace-nowrap relative';
     }
   }
 }
@@ -1814,10 +1923,8 @@ function renderOverdueBanner() {
     return;
   }
 
-  const overdueTasks = (appData.tasks || []).filter(t => {
-    const d = getTaskDate(t);
-    return d && d < today && !t.completed;
-  });
+  const overdueTasks = getOverduePersonalTasks(today);
+  const oldGymCount = getPastUnfinishedGymTasks(today).length;
 
   if (overdueTasks.length === 0) {
     banner.classList.add('hidden');
@@ -1825,12 +1932,12 @@ function renderOverdueBanner() {
     return;
   }
 
-  const countByDate = {};
-  overdueTasks.forEach(t => {
-    const d = getTaskDate(t);
-    countByDate[d] = (countByDate[d] || 0) + 1;
-  });
-  const overdueDates = Object.keys(countByDate).sort().reverse();
+  // Respect user's 1-tap dismiss for today!
+  if (localStorage.getItem(STORAGE_KEY_OVERDUE_DISMISSED) === today) {
+    banner.classList.add('hidden');
+    banner.innerHTML = '';
+    return;
+  }
 
   banner.innerHTML = '';
   banner.classList.remove('hidden');
@@ -1840,58 +1947,151 @@ function renderOverdueBanner() {
 
   const titleWrap = document.createElement('button');
   titleWrap.type = 'button';
-  titleWrap.className = 'flex items-center gap-1.5 text-xs text-amber-200 font-semibold min-w-0 text-left';
-  titleWrap.innerHTML = `<i data-lucide="alert-triangle" class="w-3.5 h-3.5 text-amber-400 flex-shrink-0"></i><span class="truncate"><strong class="tabular-nums">${overdueTasks.length}</strong> việc quá hạn</span><i data-lucide="chevron-down" class="w-3.5 h-3.5 text-amber-400/80 flex-shrink-0 transition-transform"></i>`;
+  titleWrap.className = 'flex items-center gap-1.5 text-xs text-amber-200 font-semibold min-w-0 text-left flex-1';
+  titleWrap.innerHTML = `<i data-lucide="clock-alert" class="w-3.5 h-3.5 text-amber-400 flex-shrink-0"></i><span class="truncate"><strong class="tabular-nums">${overdueTasks.length}</strong> việc cũ chưa xong</span><i data-lucide="chevron-down" class="w-3.5 h-3.5 text-amber-400/80 flex-shrink-0 transition-transform" style="${overduePanelExpanded ? 'transform:rotate(180deg)' : ''}"></i>`;
 
   const btnGroup = document.createElement('div');
   btnGroup.className = 'flex items-center gap-1.5 flex-shrink-0';
 
-  const btnViewOverdue = document.createElement('button');
-  btnViewOverdue.type = 'button';
-  btnViewOverdue.className = 'px-2 py-1 rounded-lg text-[11px] font-semibold bg-slate-900/90 hover:bg-slate-800 text-amber-300 border border-amber-500/30 transition-colors active:scale-95 whitespace-nowrap';
-  btnViewOverdue.textContent = 'Xem';
-  btnViewOverdue.onclick = () => {
-    allFilterStatus = 'overdue';
-    allTimeRange = 'all';
-    setChecklistViewMode('all');
+  const btnManage = document.createElement('button');
+  btnManage.type = 'button';
+  btnManage.id = 'btnToggleOverdueDrawer';
+  btnManage.className = 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/35 transition-colors active:scale-95 whitespace-nowrap';
+  btnManage.textContent = overduePanelExpanded ? 'Thu gọn' : 'Xử lý';
+
+  const btnDismiss = document.createElement('button');
+  btnDismiss.type = 'button';
+  btnDismiss.id = 'btnDismissOverdueToday';
+  btnDismiss.className = 'w-6 h-6 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-white/10 text-slate-400 hover:text-white flex items-center justify-center transition-colors active:scale-95';
+  btnDismiss.title = 'Ẩn nhắc quá hạn trong hôm nay';
+  btnDismiss.setAttribute('aria-label', 'Ẩn nhắc quá hạn trong hôm nay');
+  btnDismiss.innerHTML = '<i data-lucide="x" class="w-3.5 h-3.5"></i>';
+  btnDismiss.onclick = () => dismissOverdueBannerToday();
+
+  const toggleDrawer = () => {
+    overduePanelExpanded = !overduePanelExpanded;
+    overdueConfirmDeleteAllUntil = 0;
+    renderOverdueBanner();
+    refreshIcons();
   };
+  titleWrap.onclick = toggleDrawer;
+  btnManage.onclick = toggleDrawer;
 
-  const btnMoveToday = document.createElement('button');
-  btnMoveToday.type = 'button';
-  btnMoveToday.className = 'px-2 py-1 rounded-lg text-[11px] font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 transition-colors active:scale-95 whitespace-nowrap';
-  btnMoveToday.title = 'Dời tất cả việc quá hạn về hôm nay';
-  btnMoveToday.textContent = 'Về hôm nay';
-  btnMoveToday.onclick = () => moveAllOverdueToToday();
-
-  btnGroup.appendChild(btnViewOverdue);
-  btnGroup.appendChild(btnMoveToday);
+  btnGroup.appendChild(btnManage);
+  btnGroup.appendChild(btnDismiss);
   topRow.appendChild(titleWrap);
   topRow.appendChild(btnGroup);
+  banner.appendChild(topRow);
 
-  // Per-date chips collapsed by default to keep screen 1 super clean
-  const pillsRow = document.createElement('div');
-  pillsRow.className = 'hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 border-t border-amber-500/15';
-  overdueDates.forEach(dateStr => {
-    const pill = document.createElement('button');
-    pill.type = 'button';
-    pill.className = 'tabular-nums flex-shrink-0 px-2 py-1 rounded-lg text-[11px] font-semibold bg-slate-950/70 hover:bg-slate-900 text-amber-300 border border-amber-500/20 transition-colors active:scale-95 whitespace-nowrap';
-    pill.textContent = `${formatShortVNDate(dateStr)} (${countByDate[dateStr]})`;
-    pill.title = `Xem ngày ${formatFullVNDate(dateStr)}`;
-    pill.onclick = () => {
-      selectedDate = dateStr;
-      renderApp();
-    };
-    pillsRow.appendChild(pill);
-  });
+  if (!overduePanelExpanded) return;
 
-  titleWrap.onclick = () => {
-    const nowHidden = pillsRow.classList.toggle('hidden');
-    const chev = titleWrap.querySelector('[data-lucide="chevron-down"], svg:last-child');
-    if (chev) chev.style.transform = nowHidden ? '' : 'rotate(180deg)';
+  // === INLINE INTERACTIVE OVERDUE MANAGEMENT DRAWER ===
+  const drawer = document.createElement('div');
+  drawer.id = 'overdueInlineDrawer';
+  drawer.className = 'flex flex-col gap-2 pt-2 border-t border-amber-500/20';
+
+  // Bulk Action Bar
+  const bulkBar = document.createElement('div');
+  bulkBar.className = 'grid grid-cols-3 gap-1.5';
+
+  const btnBulkMove = document.createElement('button');
+  btnBulkMove.type = 'button';
+  btnBulkMove.className = 'px-2 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-[11px] font-bold text-amber-200 transition-colors active:scale-95 whitespace-nowrap';
+  btnBulkMove.textContent = '📅 Về hôm nay';
+  btnBulkMove.onclick = () => moveAllOverdueToToday();
+
+  const btnBulkDone = document.createElement('button');
+  btnBulkDone.type = 'button';
+  btnBulkDone.className = 'px-2 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11px] font-bold text-emerald-300 transition-colors active:scale-95 whitespace-nowrap';
+  btnBulkDone.textContent = '✓ Xong hết';
+  btnBulkDone.onclick = () => markAllOverdueCompleted();
+
+  const isConfirming = Date.now() < overdueConfirmDeleteAllUntil;
+  const btnBulkDel = document.createElement('button');
+  btnBulkDel.type = 'button';
+  btnBulkDel.id = 'btnOverdueDeleteAll';
+  btnBulkDel.className = isConfirming
+    ? 'px-2 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 border border-rose-400 text-[11px] font-extrabold text-white transition-colors active:scale-95 whitespace-nowrap'
+    : 'px-2 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-[11px] font-bold text-rose-300 transition-colors active:scale-95 whitespace-nowrap';
+  btnBulkDel.textContent = isConfirming ? 'Chắc chắn xóa?' : '🗑 Xóa hết';
+  btnBulkDel.onclick = () => {
+    if (Date.now() < overdueConfirmDeleteAllUntil) {
+      deleteAllOverdueTasks();
+    } else {
+      overdueConfirmDeleteAllUntil = Date.now() + 4500;
+      renderOverdueBanner();
+      refreshIcons();
+    }
   };
 
-  banner.appendChild(topRow);
-  banner.appendChild(pillsRow);
+  bulkBar.appendChild(btnBulkMove);
+  bulkBar.appendChild(btnBulkDone);
+  bulkBar.appendChild(btnBulkDel);
+  drawer.appendChild(bulkBar);
+
+  if (oldGymCount > 0) {
+    const cleanGymBtn = document.createElement('button');
+    cleanGymBtn.type = 'button';
+    cleanGymBtn.className = 'w-full px-2.5 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/10 text-[11px] font-semibold text-cyan-300 transition-colors active:scale-[0.99] text-left flex items-center justify-between';
+    cleanGymBtn.innerHTML = `<span>🧹 Dọn ${oldGymCount} bài Gym cũ chưa tick của ngày trước</span><span class="text-[10px] text-slate-400">Dọn ngay →</span>`;
+    cleanGymBtn.onclick = () => cleanupPastUnfinishedGymTasks();
+    drawer.appendChild(cleanGymBtn);
+  }
+
+  // Individual Overdue Task Items (tick done / move today / delete right inline!)
+  const listWrap = document.createElement('div');
+  listWrap.className = 'flex flex-col gap-1.5 max-h-56 overflow-y-auto pr-0.5';
+
+  overdueTasks.forEach(task => {
+    const row = document.createElement('div');
+    row.className = 'flex items-center justify-between gap-2 bg-slate-950/75 border border-white/[0.06] rounded-xl px-2.5 py-2';
+
+    const left = document.createElement('div');
+    left.className = 'min-w-0 flex-1 flex items-center gap-1.5';
+    const dPill = document.createElement('span');
+    dPill.className = 'tabular-nums flex-shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-300';
+    dPill.textContent = formatShortVNDate(getTaskDate(task));
+    const titleSpan = document.createElement('span');
+    titleSpan.className = 'text-xs text-slate-200 font-medium truncate';
+    titleSpan.textContent = task.title;
+    left.appendChild(dPill);
+    left.appendChild(titleSpan);
+
+    const actions = document.createElement('div');
+    actions.className = 'flex items-center gap-1 flex-shrink-0';
+
+    const bDone = document.createElement('button');
+    bDone.type = 'button';
+    bDone.className = 'w-7 h-7 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-500/30 text-emerald-300 flex items-center justify-center transition-colors active:scale-90';
+    bDone.title = 'Đánh dấu hoàn thành';
+    bDone.innerHTML = '<i data-lucide="check" class="w-3.5 h-3.5"></i>';
+    bDone.onclick = () => toggleTaskCompleted(task.id);
+
+    const bToday = document.createElement('button');
+    bToday.type = 'button';
+    bToday.className = 'w-7 h-7 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/30 text-amber-300 flex items-center justify-center transition-colors active:scale-90';
+    bToday.title = 'Dời về hôm nay';
+    bToday.innerHTML = '<i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i>';
+    bToday.onclick = () => moveSingleTaskToToday(task.id);
+
+    const bDel = document.createElement('button');
+    bDel.type = 'button';
+    bDel.className = 'w-7 h-7 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 flex items-center justify-center transition-colors active:scale-90';
+    bDel.title = 'Xóa việc này';
+    bDel.innerHTML = '<i data-lucide="trash-2" class="w-3.5 h-3.5"></i>';
+    bDel.onclick = () => deleteTask(task.id);
+
+    actions.appendChild(bDone);
+    actions.appendChild(bToday);
+    actions.appendChild(bDel);
+
+    row.appendChild(left);
+    row.appendChild(actions);
+    listWrap.appendChild(row);
+  });
+
+  drawer.appendChild(listWrap);
+  banner.appendChild(drawer);
 }
 
 function renderTasksForSelectedDate() {
@@ -2431,10 +2631,7 @@ function renderAllTasksView() {
 
   const totalCount = allTasks.length;
   const pendingCount = allTasks.filter(t => !t.completed).length;
-  const overdueCount = allTasks.filter(t => {
-    const d = getTaskDate(t);
-    return !t.completed && Boolean(d) && d < today;
-  }).length;
+  const overdueCount = allTasks.filter(t => isOverduePersonalTask(t, today)).length;
   const doneCount = allTasks.filter(t => !!t.completed).length;
 
   const badgeAll = document.getElementById('badgeAllTasksTotal');
@@ -2487,6 +2684,14 @@ function renderAllTasksView() {
     btnMoveOverdue.classList.toggle('hidden', overdueCount === 0);
     btnMoveOverdue.innerHTML = `<i data-lucide="calendar-check" class="w-3.5 h-3.5"></i><span>Dời ${overdueCount} quá hạn về hôm nay</span>`;
   }
+  const btnDoneOverdue = document.getElementById('btnDoneAllOverdueFromAll');
+  if (btnDoneOverdue) {
+    btnDoneOverdue.classList.toggle('hidden', overdueCount === 0);
+  }
+  const btnDelOverdue = document.getElementById('btnDeleteAllOverdueFromAll');
+  if (btnDelOverdue) {
+    btnDelOverdue.classList.toggle('hidden', overdueCount === 0);
+  }
 
   const container = document.getElementById('containerAllTasksGrouped');
   const emptyState = document.getElementById('emptyAllTasksState');
@@ -2499,7 +2704,7 @@ function renderAllTasksView() {
   const filteredTasks = allTasks.filter(t => {
     const d = getTaskDate(t);
     if (allFilterStatus === 'pending' && t.completed) return false;
-    if (allFilterStatus === 'overdue' && (t.completed || !d || d >= today)) return false;
+    if (allFilterStatus === 'overdue' && !isOverduePersonalTask(t, today)) return false;
     if (allFilterStatus === 'completed' && !t.completed) return false;
 
     if (allTimeRange === 'past' && (!d || d >= today)) return false;
@@ -5768,6 +5973,20 @@ document.addEventListener('DOMContentLoaded', () => {
     btnMoveAllOverdueFromAll.onclick = moveAllOverdueToToday;
   }
 
+  const btnDoneAllOverdueFromAll = document.getElementById('btnDoneAllOverdueFromAll');
+  if (btnDoneAllOverdueFromAll) {
+    btnDoneAllOverdueFromAll.onclick = markAllOverdueCompleted;
+  }
+
+  const btnDeleteAllOverdueFromAll = document.getElementById('btnDeleteAllOverdueFromAll');
+  if (btnDeleteAllOverdueFromAll) {
+    btnDeleteAllOverdueFromAll.onclick = () => {
+      if (confirm('Xóa vĩnh viễn toàn bộ các việc quá hạn cũ chưa hoàn thành?')) {
+        deleteAllOverdueTasks();
+      }
+    };
+  }
+
   const btnResetAllFilters = document.getElementById('btnResetAllFilters');
   if (btnResetAllFilters) {
     btnResetAllFilters.onclick = () => {
@@ -6315,7 +6534,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const preloadIosWidgetCode = () => {
     if (cachedIosWidgetCode) return Promise.resolve(cachedIosWidgetCode);
     if (loadingIosWidgetPromise) return loadingIosWidgetPromise;
-    loadingIosWidgetPromise = fetch('./ios-widget/ChecklistWidget.js?v=20261223_v25', { cache: 'no-store' })
+    loadingIosWidgetPromise = fetch('./ios-widget/ChecklistWidget.js?v=20261223_v26', { cache: 'no-store' })
       .then((res) => {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.text();

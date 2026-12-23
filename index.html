@@ -317,25 +317,25 @@
 
       <!-- Compact Date Selector Bar: [◀] [Date Chips] [▶] [📅] -->
       <div class="flex items-center gap-1.5">
-        <button id="btnDateStepPrev" type="button" class="flex-shrink-0 w-7 h-[46px] rounded-xl bg-slate-900/90 border border-white/[0.08] hover:border-slate-600 hover:bg-slate-800 text-slate-300 hover:text-white flex items-center justify-center transition-colors active:scale-95" title="Lùi 1 ngày" aria-label="Lùi 1 ngày">
+        <button id="btnDateStepPrev" type="button" class="flex-shrink-0 w-7 h-[60px] rounded-xl bg-slate-900/90 border border-white/[0.08] hover:border-slate-600 hover:bg-slate-800 text-slate-300 hover:text-white flex items-center justify-center transition-colors active:scale-95" title="Lùi 1 ngày" aria-label="Lùi 1 ngày">
           <i data-lucide="chevron-left" class="w-4 h-4"></i>
         </button>
 
-        <div id="dateChipsStrip" class="relative min-w-0 flex-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 scroll-smooth" style="scroll-padding-inline: 4px;"></div>
+        <div id="dateChipsStrip" class="relative min-w-0 flex-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1 scroll-smooth" style="scroll-padding-inline: 4px;"></div>
 
-        <button id="btnDateStepNext" type="button" class="flex-shrink-0 w-7 h-[46px] rounded-xl bg-slate-900/90 border border-white/[0.08] hover:border-slate-600 hover:bg-slate-800 text-slate-300 hover:text-white flex items-center justify-center transition-colors active:scale-95" title="Tiến 1 ngày" aria-label="Tiến 1 ngày">
+        <button id="btnDateStepNext" type="button" class="flex-shrink-0 w-7 h-[60px] rounded-xl bg-slate-900/90 border border-white/[0.08] hover:border-slate-600 hover:bg-slate-800 text-slate-300 hover:text-white flex items-center justify-center transition-colors active:scale-95" title="Tiến 1 ngày" aria-label="Tiến 1 ngày">
           <i data-lucide="chevron-right" class="w-4 h-4"></i>
         </button>
 
-        <label class="date-chip flex-shrink-0 flex flex-col items-center justify-center h-[46px] px-2 rounded-xl bg-slate-900/90 border border-white/[0.08] hover:border-emerald-500/50 cursor-pointer transition-colors active:scale-95 min-w-[46px] whitespace-nowrap relative" title="Chọn ngày bất kỳ trên lịch">
-          <i data-lucide="calendar-days" class="w-3.5 h-3.5 text-cyan-400 flex-shrink-0"></i>
-          <span id="dateTextCustom" class="tabular-nums text-[9.5px] font-bold text-slate-300 mt-0.5 leading-none whitespace-nowrap">Lịch</span>
+        <label class="date-chip flex-shrink-0 flex flex-col items-center justify-center h-[60px] px-2 rounded-xl bg-slate-900/90 border border-white/[0.08] hover:border-emerald-500/50 cursor-pointer transition-colors active:scale-95 min-w-[54px] whitespace-nowrap relative" title="Chọn ngày bất kỳ trên lịch">
+          <i data-lucide="calendar-days" class="w-4 h-4 text-cyan-400 flex-shrink-0"></i>
+          <span id="dateTextCustom" class="tabular-nums text-[10px] font-bold text-slate-300 mt-1 leading-none whitespace-nowrap">Lịch</span>
           <input type="date" id="inputCustomDatePicker" class="opacity-0 absolute inset-0 w-full h-full cursor-pointer">
         </label>
       </div>
 
-      <!-- Compact Overdue Unfinished Past Tasks Banner (1-line default, expandable) -->
-      <div id="overdueBanner" class="hidden bg-amber-500/[0.08] border border-amber-500/25 rounded-xl px-3 py-2 flex flex-col gap-2"></div>
+      <!-- Compact Overdue Unfinished Past Tasks Banner (Dismissable + Inline Actions Drawer) -->
+      <div id="overdueBanner" class="hidden bg-amber-500/[0.07] border border-amber-500/25 rounded-2xl px-3 py-2 flex flex-col gap-2"></div>
 
       <!-- Compact Collapsible Gym Quick-Load Strip -->
       <div id="gymQuickBar" class="bg-slate-900/90 rounded-xl px-3 py-2 border border-white/[0.08] flex flex-col gap-2">
@@ -385,12 +385,12 @@
 
           <!-- Compact Secondary Options Row: Time + Note -->
           <div class="flex items-center gap-1.5 text-xs">
-            <div class="flex items-center gap-1 bg-slate-950 px-2 py-1 rounded-lg border border-white/[0.06] text-slate-300">
+            <label class="flex items-center gap-1.5 bg-slate-950 px-2.5 py-1 rounded-lg border border-white/[0.06] text-slate-300 cursor-pointer">
               <i data-lucide="clock" class="w-3 h-3 text-amber-400 flex-shrink-0"></i>
-              <input type="time" id="inputTaskTime" class="tabular-nums bg-transparent text-[11px] text-slate-200 focus:outline-none cursor-pointer">
-            </div>
+              <input type="time" id="inputTaskTime" aria-label="Giờ hẹn" class="tabular-nums bg-transparent text-[11px] text-slate-200 focus:outline-none cursor-pointer min-w-[76px]">
+            </label>
 
-            <button type="button" id="btnToggleNoteField" class="flex items-center gap-1 bg-slate-950 hover:bg-slate-800 px-2 py-1 rounded-lg border border-white/[0.06] text-slate-400 hover:text-slate-200 text-[11px] transition-colors whitespace-nowrap">
+            <button type="button" id="btnToggleNoteField" class="flex items-center gap-1 bg-slate-950 hover:bg-slate-800 px-2.5 py-1 rounded-lg border border-white/[0.06] text-slate-400 hover:text-slate-200 text-[11px] transition-colors whitespace-nowrap">
               <i data-lucide="file-text" class="w-3 h-3 text-blue-400 flex-shrink-0"></i>
               <span id="labelToggleNote">Ghi chú</span>
             </button>
@@ -506,6 +506,16 @@
             <button type="button" id="btnMoveAllOverdueFromAll" class="hidden flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-xs font-bold text-amber-300 transition-colors active:scale-95 whitespace-nowrap">
               <i data-lucide="calendar-check" class="w-3.5 h-3.5 flex-shrink-0"></i>
               <span>Dời quá hạn về hôm nay</span>
+            </button>
+
+            <button type="button" id="btnDoneAllOverdueFromAll" class="hidden flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-xs font-bold text-emerald-300 transition-colors active:scale-95 whitespace-nowrap">
+              <i data-lucide="check-check" class="w-3.5 h-3.5 flex-shrink-0"></i>
+              <span>Xong hết quá hạn</span>
+            </button>
+
+            <button type="button" id="btnDeleteAllOverdueFromAll" class="hidden flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-bold text-rose-300 transition-colors active:scale-95 whitespace-nowrap">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5 flex-shrink-0"></i>
+              <span>Xóa hết quá hạn</span>
             </button>
           </div>
 
@@ -1322,7 +1332,7 @@
             <button type="button" data-copy-param="overdue" class="ios-param-chip px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-[11px] font-mono text-amber-300">overdue <span class="font-sans text-slate-400">• Quá hạn</span></button>
           </div>
           <p class="text-[10.5px] text-slate-400 leading-relaxed">
-            <strong class="text-slate-200">2 cách đặt:</strong> Tạo <strong>2 Widget riêng</strong> cùng script (ô 1 nhập <code class="text-emerald-300">tasks</code>, ô 2 nhập <code class="text-cyan-300">gym</code>) rồi kéo chồng lên nhau tạo <strong>Smart Stack</strong> để vuốt qua lại — hoặc chọn cỡ <strong>Lớn (4×4)</strong> để trống ô Parameter (hoặc gõ <code class="text-emerald-300">all</code>) để gộp 2 khung.
+            <strong class="text-slate-200">Tùy chỉnh giao diện (5 Theme):</strong> Mở script trong Scriptable → chọn <em>🎨 Đổi giao diện Widget</em>, hoặc nối thêm theme vào <code class="text-cyan-300">Parameter</code>: <code class="text-emerald-300">gym | warm</code>, <code class="text-emerald-300">tasks | glass</code>, <code class="text-emerald-300">all | light</code>, <code class="text-emerald-300">gym | amoled</code>, <code class="text-emerald-300">tasks | midnight</code>.
           </p>
         </div>
       </div>
@@ -1456,11 +1466,11 @@
   </footer>
 
   <!-- Zero-Knowledge E2EE Cloudflare Vault Crypto Client -->
-  <script src="vault-crypto.js?v=20261223_v24"></script>
+  <script src="vault-crypto.js?v=20261223_v26"></script>
   <!-- Gym Plan 6 Buổi LPP & 5 Buổi PPL/UL Data & Analytics Engine -->
-  <script src="gym-data.js?v=20261223_v24"></script>
+  <script src="gym-data.js?v=20261223_v26"></script>
   <!-- Main JavaScript App -->
-  <script src="app.js?v=20261223_v24"></script>
+  <script src="app.js?v=20261223_v26"></script>
 
   <!-- PWA Service Worker Registration -->
   <script>

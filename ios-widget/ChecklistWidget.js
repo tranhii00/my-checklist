@@ -30,6 +30,7 @@ const CACHE_CHECKLIST_FILE = 'cf_vault_widget_checklist_enc_v1.json';
 const CACHE_GYM_FILE = 'cf_vault_widget_gym_enc_v1.json';
 const CACHE_META_FILE = 'cf_vault_widget_meta_v1.json';
 const CACHE_LAUNCH_FILE = 'cf_vault_widget_launch_v1.json';
+const WIDGET_THEME_FILE = 'cf_vault_widget_theme_v1.txt';
 const REQUEST_TIMEOUT_SEC = 9;
 const REFRESH_INTERVAL_MIN = 5;
 const WIDGET_LAUNCH_WINDOW_MS = 60 * 60 * 1000; // 60 phút (đủ cho cả buổi tập Gym)
@@ -623,9 +624,22 @@ function priorityRank(p) {
 }
 
 function shortenExerciseTitle(name) {
-  return String(name || '')
-    .replace(/\s*\([^)]{14,}\)/g, '')
+  let s = String(name || '').trim();
+  // Keep short distinguishing variant after "/" inside parentheses (e.g. "(4-Stack / Thanh ngang)" -> "· Thanh ngang")
+  s = s.replace(/\s*\(([^)]+)\)/g, (_, inner) => {
+    const clean = String(inner || '').trim();
+    if (!clean) return '';
+    if (clean.includes('/')) {
+      const parts = clean.split('/').map((p) => p.trim()).filter(Boolean);
+      const last = parts[parts.length - 1] || '';
+      const shortLast = last.replace(/^Tay cầm\s+/i, '').trim();
+      return shortLast && shortLast.length <= 16 ? ` · ${shortLast}` : '';
+    }
+    return clean.length <= 14 ? ` (${clean})` : '';
+  });
+  return s
     .replace(/\s+Machine\b/gi, '')
+    .replace(/\s{2,}/g, ' ')
     .trim();
 }
 
@@ -663,12 +677,12 @@ function computeDailySummary(checklistObj, gymObj, todayStr) {
           dateKey: dk
         });
       }
-    } else if (dk && dk < today && !isDone) {
+    } else if (dk && dk < today && !isDone && !isGym) {
       overdueTasks.push({
         id: t.id,
         title: String(t.title).trim(),
         dateKey: dk,
-        isGym,
+        isGym: false,
         priority: t.priority || 'medium'
       });
     }
@@ -1111,34 +1125,230 @@ async function fetchAndDecryptWidgetData(sess) {
 }
 
 // ============================================================================
-// 6. WIDGET UI RENDERERS (Tất cả 6 cỡ: Khóa 3 cỡ + Màn hình chính 3 cỡ)
+// 6. WIDGET THEMES & APPLE-NATIVE UI RENDERERS (5 Themes + 6 Widget Sizes)
 // ============================================================================
-const THEME = {
-  bgTop: '#090d16',
-  bgBottom: '#0f172a',
-  card: '#111827',
-  cardBorder: '#1f293d',
-  emerald: '#10b981',
-  emeraldSoft: '#34d399',
-  emeraldBg: '#064e3b',
-  cyan: '#22d3ee',
-  amber: '#fbbf24',
-  amberBg: '#451a03',
-  rose: '#fb7185',
-  text: '#f8fafc',
-  textSoft: '#cbd5e1',
-  textMuted: '#94a3b8',
-  textDim: '#64748b',
-  track: '#1e293b'
+const WIDGET_THEMES = {
+  midnight: {
+    id: 'midnight',
+    label: '🌙 Midnight (Mặc định — Tối tinh tế)',
+    bgTop: '#141b2d',
+    bgBottom: '#0b101b',
+    card: '#1d273c',
+    cardOpacity: 0.72,
+    cardBorder: '#2d3b58',
+    emerald: '#10b981',
+    emeraldSoft: '#34d399',
+    cyan: '#38bdf8',
+    amber: '#fbbf24',
+    rose: '#fb7185',
+    text: '#f8fafc',
+    textSoft: '#e2e8f0',
+    textMuted: '#94a3b8',
+    textDim: '#64748b',
+    track: '#253149',
+    badgeOpacity: 0.16,
+    isLight: false
+  },
+  warm: {
+    id: 'warm',
+    label: '☕ Warm Espresso (Ấm áp — Hợp hình nền ảnh)',
+    bgTop: '#26201c',
+    bgBottom: '#161210',
+    card: '#332a24',
+    cardOpacity: 0.78,
+    cardBorder: '#4a3d34',
+    emerald: '#f59e0b',
+    emeraldSoft: '#fbbf24',
+    cyan: '#fb923c',
+    amber: '#fbbf24',
+    rose: '#f87171',
+    text: '#fef9f3',
+    textSoft: '#f2e5d5',
+    textMuted: '#c5b2a0',
+    textDim: '#8e7c6d',
+    track: '#3f342d',
+    badgeOpacity: 0.18,
+    isLight: false
+  },
+  glass: {
+    id: 'glass',
+    label: '🧊 Nordic Glass (Xanh khói dịu mắt)',
+    bgTop: '#1f2b3d',
+    bgBottom: '#152030',
+    card: '#33445e',
+    cardOpacity: 0.45,
+    cardBorder: '#4c607d',
+    emerald: '#2dd4bf',
+    emeraldSoft: '#5eead4',
+    cyan: '#7dd3fc',
+    amber: '#fcd34d',
+    rose: '#fda4af',
+    text: '#ffffff',
+    textSoft: '#f1f5f9',
+    textMuted: '#cbd5e1',
+    textDim: '#94a3b8',
+    track: '#324259',
+    badgeOpacity: 0.2,
+    isLight: false
+  },
+  amoled: {
+    id: 'amoled',
+    label: '🖤 Pure OLED (Đen tuyền tối giản)',
+    bgTop: '#07080a',
+    bgBottom: '#000000',
+    card: '#13161d',
+    cardOpacity: 0.92,
+    cardBorder: '#232936',
+    emerald: '#10b981',
+    emeraldSoft: '#34d399',
+    cyan: '#22d3ee',
+    amber: '#fbbf24',
+    rose: '#fb7185',
+    text: '#ffffff',
+    textSoft: '#e5e7eb',
+    textMuted: '#9ca3af',
+    textDim: '#6b7280',
+    track: '#1f2430',
+    badgeOpacity: 0.18,
+    isLight: false
+  },
+  light: {
+    id: 'light',
+    label: '☀️ Apple Light (Trắng sữa sáng sạch)',
+    bgTop: '#ffffff',
+    bgBottom: '#f2f5f9',
+    card: '#ffffff',
+    cardOpacity: 0.96,
+    cardBorder: '#e2e8f0',
+    emerald: '#059669',
+    emeraldSoft: '#059669',
+    cyan: '#0284c7',
+    amber: '#d97706',
+    rose: '#e11d48',
+    text: '#0f172a',
+    textSoft: '#1e293b',
+    textMuted: '#475569',
+    textDim: '#94a3b8',
+    track: '#e2e8f0',
+    badgeOpacity: 0.12,
+    isLight: true
+  }
 };
+
+let THEME = WIDGET_THEMES.midnight;
+
+function loadSavedWidgetThemeId() {
+  try {
+    if (typeof FileManager === 'undefined') return 'midnight';
+    const fm = FileManager.local();
+    const p = fm.joinPath(fm.documentsDirectory(), WIDGET_THEME_FILE);
+    if (fm.fileExists(p)) {
+      const id = String(fm.readString(p) || '').trim().toLowerCase();
+      if (WIDGET_THEMES[id]) return id;
+    }
+  } catch (_) {}
+  return 'midnight';
+}
+
+function saveWidgetThemeId(themeId) {
+  const id = WIDGET_THEMES[themeId] ? themeId : 'midnight';
+  try {
+    if (typeof FileManager !== 'undefined') {
+      const fm = FileManager.local();
+      fm.writeString(fm.joinPath(fm.documentsDirectory(), WIDGET_THEME_FILE), id);
+    }
+  } catch (_) {}
+  THEME = WIDGET_THEMES[id];
+  return id;
+}
+
+function applyWidgetTheme(themeOverride) {
+  const clean = String(themeOverride || '').trim().toLowerCase();
+  const id = WIDGET_THEMES[clean] ? clean : loadSavedWidgetThemeId();
+  THEME = WIDGET_THEMES[id] || WIDGET_THEMES.midnight;
+  return THEME;
+}
+
+function parseWidgetParamAndTheme(raw, fallbackMode = 'all') {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return { mode: fallbackMode, theme: '' };
+  let theme = '';
+  // Match explicit theme=<name> or theme token (midnight|warm|glass|amoled|light)
+  const kvMatch = s.match(/\btheme\s*[:=]\s*(midnight|warm|glass|amoled|light)\b/);
+  if (kvMatch) {
+    theme = kvMatch[1];
+  } else {
+    const tokMatch = s.match(/(?:^|[\s|,;/])(midnight|warm|glass|amoled|light)(?:$|[\s|,;/])/);
+    if (tokMatch) theme = tokMatch[1];
+  }
+  const stripped = s
+    .replace(/\btheme\s*[:=]\s*(midnight|warm|glass|amoled|light)\b/g, '')
+    .replace(/(?:^|[\s|,;/])(midnight|warm|glass|amoled|light)(?:$|[\s|,;/])/g, ' ')
+    .replace(/[|,;/]+/g, ' ')
+    .trim();
+  return {
+    mode: normalizeWidgetMode(stripped, fallbackMode),
+    theme
+  };
+}
 
 function makeDarkGradient() {
   const g = new LinearGradient();
   g.locations = [0, 1];
   g.colors = [new Color(THEME.bgTop), new Color(THEME.bgBottom)];
   g.startPoint = new Point(0, 0);
-  g.endPoint = new Point(1, 1);
+  g.endPoint = new Point(0.85, 1);
   return g;
+}
+
+function drawMiniRingImage(size, pct, strokeHex, trackHex, centerLabel, textHex) {
+  const dc = new DrawContext();
+  dc.size = new Size(size, size);
+  dc.opaque = false;
+  dc.respectScreenScale = true;
+
+  const stroke = Math.max(3, Math.round(size * 0.115));
+  const inset = stroke / 2 + 1.5;
+  const cx = size / 2;
+  const cy = size / 2;
+  const r = cx - inset;
+
+  // Track ring
+  dc.setStrokeColor(new Color(trackHex || THEME.track));
+  dc.setLineWidth(stroke);
+  const bg = new Path();
+  bg.addEllipse(new Rect(inset, inset, r * 2, r * 2));
+  dc.addPath(bg);
+  dc.strokePath();
+
+  // Progress arc
+  const ratio = Math.max(0, Math.min(100, Number(pct) || 0)) / 100;
+  if (ratio > 0) {
+    const steps = Math.max(14, Math.round(64 * ratio));
+    const startAngle = -Math.PI / 2;
+    const endAngle = startAngle + Math.PI * 2 * ratio;
+    const arc = new Path();
+    for (let i = 0; i <= steps; i++) {
+      const a = startAngle + ((endAngle - startAngle) * i) / steps;
+      const x = cx + r * Math.cos(a);
+      const y = cy + r * Math.sin(a);
+      if (i === 0) arc.move(new Point(x, y));
+      else arc.addLine(new Point(x, y));
+    }
+    dc.setStrokeColor(new Color(strokeHex || THEME.emeraldSoft));
+    dc.setLineWidth(stroke);
+    dc.addPath(arc);
+    dc.strokePath();
+  }
+
+  if (centerLabel !== undefined && centerLabel !== null && String(centerLabel) !== '') {
+    dc.setTextColor(new Color(textHex || THEME.text));
+    dc.setTextAlignedCenter();
+    const fs = String(centerLabel).length >= 3 ? Math.round(size * 0.27) : Math.round(size * 0.34);
+    dc.setFont(Font.boldRoundedSystemFont(fs));
+    dc.drawTextInRect(String(centerLabel), new Rect(0, (size - fs * 1.25) / 2, size, fs * 1.3));
+  }
+  return dc.getImage();
 }
 
 function addSafeSymbol(parent, name, size, color) {
@@ -1305,26 +1515,27 @@ function buildStatusWidget(family, title, subtitle, isAuthError) {
 }
 
 function addTaskRow(parent, item, options = {}) {
-  const fontSize = options.fontSize || 11.5;
+  const fontSize = options.fontSize || 11.8;
   const row = parent.addStack();
   row.layoutHorizontally();
   row.centerAlignContent();
-  row.spacing = 5;
+  row.spacing = 6;
 
+  const isPartialGym = item.isGym && item.setsDone > 0 && item.setsDone < item.setsTotal;
   const iconName = item.isOverdue
     ? 'clock.badge.exclamationmark'
     : item.isGym
-      ? 'dumbbell.fill'
+      ? (isPartialGym ? 'circle.lefthalf.filled' : 'dumbbell.fill')
       : 'circle';
   const iconColor = item.isOverdue
     ? new Color(THEME.amber)
     : item.isGym
-      ? new Color(THEME.cyan)
+      ? new Color(isPartialGym ? THEME.emeraldSoft : THEME.cyan)
       : item.priority === 'high'
         ? new Color(THEME.rose)
         : new Color(THEME.emeraldSoft);
 
-  const sym = addSafeSymbol(row, iconName, Math.max(9, fontSize - 1), iconColor);
+  const sym = addSafeSymbol(row, iconName, Math.max(9.5, fontSize - 1.2), iconColor);
   if (!sym) {
     const bullet = row.addText(item.isGym ? '▪' : '○');
     bullet.font = Font.boldSystemFont(fontSize);
@@ -1335,7 +1546,7 @@ function addTaskRow(parent, item, options = {}) {
   label.font = Font.mediumSystemFont(fontSize);
   label.textColor = new Color(THEME.textSoft);
   label.lineLimit = 1;
-  label.minimumScaleFactor = 0.88;
+  label.minimumScaleFactor = 0.85;
 
   if (options.showBadge !== false) {
     let badgeText = '';
@@ -1352,8 +1563,12 @@ function addTaskRow(parent, item, options = {}) {
     }
     if (badgeText) {
       row.addSpacer();
-      const b = row.addText(badgeText);
-      b.font = Font.semiboldMonospacedSystemFont(Math.max(8.5, fontSize - 2.2));
+      const pill = row.addStack();
+      pill.backgroundColor = new Color(badgeColor, THEME.badgeOpacity || 0.16);
+      pill.cornerRadius = 5;
+      pill.setPadding(1.5, 5, 1.5, 5);
+      const b = pill.addText(badgeText);
+      b.font = Font.boldMonospacedSystemFont(Math.max(8.5, fontSize - 2.6));
       b.textColor = new Color(badgeColor);
       b.lineLimit = 1;
     }
@@ -1385,13 +1600,10 @@ function getFilteredItems(summary, mode) {
     return summary.overdueTasks.map((o) => ({ ...o, isOverdue: true }));
   }
   if (m === 'tasks') {
-    if (summary.pendingNormal.length > 0) return summary.pendingNormal;
-    return summary.overdueTasks.filter((o) => !o.isGym).map((o) => ({ ...o, isOverdue: true }));
+    return summary.pendingNormal;
   }
   // Default "all": việc cá nhân hôm nay trước, sau đó đến bài tập Gym hôm nay
-  const combined = [...summary.pendingNormal, ...summary.gym.pending];
-  if (combined.length > 0) return combined;
-  return [];
+  return [...summary.pendingNormal, ...summary.gym.pending];
 }
 
 function buildAccessoryInline(summary, mode) {
@@ -1406,7 +1618,7 @@ function buildAccessoryInline(summary, mode) {
   } else if (m === 'overdue') {
     line = summary.overdueCount > 0 ? `⚠ ${summary.overdueCount} việc quá hạn` : '✓ Không có việc trễ';
   } else if (summary.allDoneToday) {
-    line = summary.overdueCount > 0 ? `✓ Xong hôm nay · !${summary.overdueCount} trễ` : '✓ Xong hết hôm nay!';
+    line = '✓ Xong hết hôm nay!';
   } else {
     const gymPart = summary.gym.pending.length > 0 ? ` · ${summary.gym.shortName}` : '';
     line = `☐ Còn ${summary.pendingToday} mục${gymPart}`;
@@ -1475,7 +1687,7 @@ function buildAccessoryRectangular(summary, mode) {
   w.addSpacer(2);
 
   if (items.length === 0) {
-    const ok = w.addText(summary.overdueCount > 0 ? `Còn ${summary.overdueCount} việc quá hạn` : 'Không còn mục nào đang chờ');
+    const ok = w.addText('✓ Đã xong toàn bộ hôm nay!');
     ok.font = Font.systemFont(10.5);
     ok.textOpacity = 0.85;
     ok.lineLimit = 2;
@@ -1497,9 +1709,6 @@ function buildAccessoryRectangular(summary, mode) {
   if (m === 'all' && summary.gym.pending.length > 0 && summary.gym.totalSets > 0) {
     footParts.push(`${summary.gym.shortName} ${summary.gym.doneSets}/${summary.gym.totalSets}h`);
   }
-  if (m !== 'overdue' && summary.overdueCount > 0) {
-    footParts.push(`!${summary.overdueCount} trễ`);
-  }
   if (footParts.length > 0) {
     const ft = w.addText(footParts.join(' · '));
     ft.font = Font.semiboldSystemFont(9.5);
@@ -1514,33 +1723,11 @@ function buildSmallWidget(summary, mode, meta) {
   const w = new ListWidget();
   w.backgroundGradient = makeDarkGradient();
   w.url = getWidgetOpenWebUrl();
-  w.setPadding(12, 12, 11, 12);
+  w.setPadding(13, 13, 12, 13);
 
-  const m = String(mode || 'all').toLowerCase();
+  const m = normalizeWidgetMode(mode, 'all');
   const items = getFilteredItems(summary, m);
 
-  // Header
-  const top = w.addStack();
-  top.centerAlignContent();
-  const dot = top.addText('●');
-  dot.font = Font.systemFont(8);
-  dot.textColor = new Color(summary.allDoneToday ? THEME.emerald : (meta.offline ? THEME.amber : THEME.emeraldSoft));
-  top.addSpacer(4);
-  const dTxt = top.addText(m === 'gym' ? 'GYM' : (m === 'overdue' ? 'QUÁ HẠN' : summary.dateLabel));
-  dTxt.font = Font.boldSystemFont(10.5);
-  dTxt.textColor = new Color(THEME.textSoft);
-  dTxt.lineLimit = 1;
-  top.addSpacer();
-  const pTxt = top.addText(m === 'overdue' ? `!${summary.overdueCount}` : `${summary.pct}%`);
-  pTxt.font = Font.boldMonospacedSystemFont(10);
-  pTxt.textColor = new Color(m === 'overdue' ? THEME.amber : THEME.emeraldSoft);
-
-  w.addSpacer(5);
-
-  // Big remaining count
-  const bigRow = w.addStack();
-  bigRow.bottomAlignContent();
-  bigRow.spacing = 5;
   const countVal = m === 'gym'
     ? summary.gym.pending.length
     : m === 'overdue'
@@ -1549,62 +1736,99 @@ function buildSmallWidget(summary, mode, meta) {
         ? summary.pendingNormal.length
         : summary.pendingToday;
 
-  const numEl = bigRow.addText(countVal === 0 ? '✓' : String(countVal));
-  numEl.font = Font.heavyRoundedSystemFont(28);
-  numEl.textColor = new Color(countVal === 0 ? THEME.emeraldSoft : (m === 'overdue' ? THEME.amber : THEME.text));
-
-  const unitEl = bigRow.addText(
-    countVal === 0
-      ? 'xong hết!'
-      : m === 'gym'
-        ? `bài (${summary.gym.remainingSets}h)`
-        : m === 'overdue'
-          ? 'quá hạn'
-          : 'chưa làm'
-  );
-  unitEl.font = Font.semiboldSystemFont(11);
-  unitEl.textColor = new Color(countVal === 0 ? THEME.emeraldSoft : THEME.textMuted);
-  unitEl.lineLimit = 1;
-
-  w.addSpacer(5);
-
-  const barPct = m === 'gym' && summary.gym.totalSets > 0
+  const doneVal = m === 'gym'
+    ? summary.gym.doneEx
+    : m === 'tasks'
+      ? summary.doneNormalCount
+      : summary.doneToday;
+  const totalVal = m === 'gym'
+    ? summary.gym.totalEx
+    : m === 'tasks'
+      ? summary.totalNormalCount
+      : summary.totalToday;
+  const ringPct = m === 'gym' && summary.gym.totalSets > 0
     ? Math.round((summary.gym.doneSets / summary.gym.totalSets) * 100)
-    : summary.pct;
-  const barImg = w.addImage(drawProgressBarImage(130, 5, barPct, m === 'gym' ? THEME.cyan : THEME.emerald));
-  barImg.imageSize = new Size(130, 5);
+    : (totalVal > 0 ? Math.round((doneVal / totalVal) * 100) : 100);
+  const accentHex = m === 'gym' ? THEME.cyan : (m === 'overdue' ? THEME.amber : THEME.emeraldSoft);
 
-  w.addSpacer(7);
+  // === CLEAN APPLE-NATIVE HEADER WITH MINI DONUT RING ===
+  const hdr = w.addStack();
+  hdr.centerAlignContent();
+  const hLeft = hdr.addStack();
+  hLeft.layoutVertically();
+  hLeft.spacing = 1;
+
+  const badgeTxt = m === 'gym'
+    ? (summary.gym.shortName || 'GYM').toUpperCase()
+    : m === 'overdue'
+      ? 'QUÁ HẠN'
+      : m === 'tasks'
+        ? 'VIỆC HÔM NAY'
+        : 'CHECKLIST';
+  const lbl = hLeft.addText(badgeTxt);
+  lbl.font = Font.boldSystemFont(9.5);
+  lbl.textColor = new Color(accentHex);
+  lbl.lineLimit = 1;
+
+  const dTxt = hLeft.addText(summary.dateLabel);
+  dTxt.font = Font.boldSystemFont(13);
+  dTxt.textColor = new Color(THEME.text);
+  dTxt.lineLimit = 1;
+
+  hdr.addSpacer();
+
+  const ringLabel = countVal === 0 ? '✓' : String(countVal);
+  const ringImg = hdr.addImage(
+    drawMiniRingImage(30, countVal === 0 ? 100 : Math.max(ringPct, 0), accentHex, THEME.track, ringLabel, countVal === 0 ? accentHex : THEME.text)
+  );
+  ringImg.imageSize = new Size(30, 30);
+
+  w.addSpacer(8);
 
   if (items.length === 0) {
-    const empty = w.addText(summary.overdueCount > 0 ? `Còn ${summary.overdueCount} việc trễ hạn` : 'Tuyệt vời! Chạm để mở');
-    empty.font = Font.mediumSystemFont(10.5);
-    empty.textColor = new Color(summary.overdueCount > 0 ? THEME.amber : THEME.textMuted);
-    empty.lineLimit = 2;
+    w.addSpacer();
+    const okBox = w.addStack();
+    okBox.layoutVertically();
+    okBox.backgroundColor = new Color(THEME.card, THEME.cardOpacity || 0.72);
+    okBox.cornerRadius = 11;
+    okBox.borderColor = new Color(THEME.cardBorder);
+    okBox.borderWidth = 0.8;
+    okBox.setPadding(9, 10, 9, 10);
+
+    const ok1 = okBox.addText('✓ Xong hết rồi!');
+    ok1.font = Font.boldSystemFont(12);
+    ok1.textColor = new Color(THEME.emeraldSoft);
+    okBox.addSpacer(2);
+    const ok2 = okBox.addText(m === 'gym' ? 'Đã xong buổi tập hôm nay' : 'Thảnh thơi nghỉ ngơi thôi');
+    ok2.font = Font.mediumSystemFont(9.5);
+    ok2.textColor = new Color(THEME.textMuted);
+    ok2.lineLimit = 2;
+    w.addSpacer();
   } else {
-    for (const it of items.slice(0, 2)) {
-      addTaskRow(w, it, { fontSize: 10.5, showBadge: false });
-      w.addSpacer(3);
+    const maxRows = 3;
+    const listBox = w.addStack();
+    listBox.layoutVertically();
+    listBox.spacing = 5.5;
+    for (let i = 0; i < Math.min(maxRows, items.length); i++) {
+      addTaskRow(listBox, items[i], { fontSize: 11.2, showBadge: m === 'gym' });
     }
+    w.addSpacer();
   }
 
-  w.addSpacer();
-
-  // Footer
+  // Minimal clean footer (ZERO overdue clutter!)
   const foot = w.addStack();
   foot.centerAlignContent();
-  let fText = '';
-  if (m !== 'overdue' && summary.overdueCount > 0) {
-    fText = `⚠ ${summary.overdueCount} quá hạn`;
-  } else if (m === 'all' && !summary.gym.cleared && summary.gym.totalEx > 0) {
-    fText = `${summary.gym.shortName} · ${summary.gym.doneEx}/${summary.gym.totalEx}`;
-  } else {
-    fText = `${meta.offline ? 'Offline · ' : ''}${formatTimeHHMM(meta.syncedAt)}`;
-  }
-  const fEl = foot.addText(fText);
-  fEl.font = Font.semiboldSystemFont(9);
-  fEl.textColor = new Color(summary.overdueCount > 0 && m !== 'overdue' ? THEME.amber : THEME.textDim);
-  fEl.lineLimit = 1;
+  const leftFoot = items.length > 3
+    ? `+${items.length - 3} mục nữa`
+    : (m === 'gym' && summary.gym.totalSets > 0 ? `${summary.gym.doneSets}/${summary.gym.totalSets} hiệp` : `${doneVal}/${totalVal} xong`);
+  const fL = foot.addText(leftFoot);
+  fL.font = Font.semiboldSystemFont(9);
+  fL.textColor = new Color(THEME.textDim);
+  fL.lineLimit = 1;
+  foot.addSpacer();
+  const fR = foot.addText(`${meta.offline ? 'Off' : '↻'} ${formatTimeHHMM(meta.syncedAt)}`);
+  fR.font = Font.mediumMonospacedSystemFont(8.5);
+  fR.textColor = new Color(meta.offline ? THEME.amber : THEME.textDim);
   return w;
 }
 
@@ -1612,31 +1836,10 @@ function buildMediumWidget(summary, mode, meta) {
   const w = new ListWidget();
   w.backgroundGradient = makeDarkGradient();
   w.url = getWidgetOpenWebUrl();
-  w.setPadding(13, 14, 12, 14);
+  w.setPadding(13, 15, 11, 15);
 
-  const m = String(mode || 'all').toLowerCase();
+  const m = normalizeWidgetMode(mode, 'all');
   const items = getFilteredItems(summary, m);
-
-  const root = w.addStack();
-  root.layoutHorizontally();
-  root.spacing = 12;
-
-  // === LEFT SUMMARY RAIL ===
-  const left = root.addStack();
-  left.layoutVertically();
-  left.size = new Size(108, 0);
-  left.backgroundColor = new Color(THEME.card, 0.9);
-  left.cornerRadius = 12;
-  left.borderColor = new Color(THEME.cardBorder);
-  left.borderWidth = 1;
-  left.setPadding(10, 10, 9, 10);
-
-  const dateEl = left.addText(summary.dateLabel);
-  dateEl.font = Font.boldSystemFont(10.5);
-  dateEl.textColor = new Color(THEME.emeraldSoft);
-  dateEl.lineLimit = 1;
-
-  left.addSpacer(3);
 
   const countVal = m === 'gym'
     ? summary.gym.pending.length
@@ -1646,116 +1849,133 @@ function buildMediumWidget(summary, mode, meta) {
         ? summary.pendingNormal.length
         : summary.pendingToday;
 
-  const numEl = left.addText(countVal === 0 ? '100%' : String(countVal));
-  numEl.font = Font.heavyRoundedSystemFont(countVal === 0 ? 24 : 30);
-  numEl.textColor = new Color(countVal === 0 ? THEME.emeraldSoft : (m === 'overdue' ? THEME.amber : THEME.text));
-  numEl.lineLimit = 1;
-  numEl.minimumScaleFactor = 0.75;
-
-  const subEl = left.addText(
-    countVal === 0
-      ? 'Đã xong hết!'
-      : m === 'gym'
-        ? `bài Gym còn`
-        : m === 'overdue'
-          ? 'việc quá hạn'
-          : `chưa làm · ${summary.pct}%`
-  );
-  subEl.font = Font.semiboldSystemFont(9.5);
-  subEl.textColor = new Color(THEME.textMuted);
-  subEl.lineLimit = 1;
-
-  left.addSpacer(6);
-
+  const doneVal = m === 'gym'
+    ? summary.gym.doneEx
+    : m === 'tasks'
+      ? summary.doneNormalCount
+      : summary.doneToday;
+  const totalVal = m === 'gym'
+    ? summary.gym.totalEx
+    : m === 'tasks'
+      ? summary.totalNormalCount
+      : summary.totalToday;
   const barPct = m === 'gym' && summary.gym.totalSets > 0
     ? Math.round((summary.gym.doneSets / summary.gym.totalSets) * 100)
-    : summary.pct;
-  const bar = left.addImage(drawProgressBarImage(88, 5, barPct, m === 'gym' ? THEME.cyan : THEME.emerald));
-  bar.imageSize = new Size(88, 5);
+    : (totalVal > 0 ? Math.round((doneVal / totalVal) * 100) : 100);
+  const accentHex = m === 'gym' ? THEME.cyan : (m === 'overdue' ? THEME.amber : THEME.emeraldSoft);
 
-  left.addSpacer();
+  // === FULL-WIDTH SLEEK HEADER (No boxy wasted left rail!) ===
+  const hdr = w.addStack();
+  hdr.centerAlignContent();
+  hdr.spacing = 8;
 
-  if (m !== 'overdue' && summary.overdueCount > 0) {
-    const pill = left.addStack();
-    pill.backgroundColor = new Color(THEME.amber, 0.16);
-    pill.cornerRadius = 6;
-    pill.setPadding(2.5, 5, 2.5, 5);
-    const pt = pill.addText(`⚠ ${summary.overdueCount} quá hạn`);
-    pt.font = Font.boldSystemFont(8.5);
-    pt.textColor = new Color(THEME.amber);
-    pt.lineLimit = 1;
-  } else if (!summary.gym.cleared && summary.gym.totalEx > 0) {
-    const pill = left.addStack();
-    pill.backgroundColor = new Color(THEME.cyan, 0.14);
-    pill.cornerRadius = 6;
-    pill.setPadding(2.5, 5, 2.5, 5);
-    const pt = pill.addText(`${summary.gym.shortName} ${summary.gym.doneEx}/${summary.gym.totalEx}`);
-    pt.font = Font.boldSystemFont(8.5);
-    pt.textColor = new Color(THEME.cyan);
-    pt.lineLimit = 1;
-  }
+  const iconPill = hdr.addStack();
+  iconPill.size = new Size(24, 24);
+  iconPill.cornerRadius = 7;
+  iconPill.backgroundColor = new Color(accentHex, THEME.badgeOpacity || 0.16);
+  iconPill.centerAlignContent();
+  iconPill.setPadding(4, 4, 4, 4);
+  addSafeSymbol(
+    iconPill,
+    m === 'gym' ? 'dumbbell.fill' : (m === 'overdue' ? 'clock.fill' : 'checkmark.circle.fill'),
+    13,
+    new Color(accentHex)
+  );
 
-  // === RIGHT PENDING LIST ===
-  const right = root.addStack();
-  right.layoutVertically();
-
-  const rhdr = right.addStack();
-  rhdr.centerAlignContent();
-  const titleText = m === 'gym'
-    ? `GYM · ${summary.gym.name.toUpperCase()}`
+  const titleCol = hdr.addStack();
+  titleCol.layoutVertically();
+  const mainTitle = m === 'gym'
+    ? (summary.gym.name || 'Lịch Gym Hôm Nay')
     : m === 'overdue'
-      ? 'VIỆC QUÁ HẠN CHƯA LÀM'
+      ? `Việc quá hạn (${summary.overdueCount})`
       : m === 'tasks'
-        ? 'VIỆC CÁ NHÂN CHƯA LÀM'
-        : 'CẦN LÀM HÔM NAY';
-  const rTitle = rhdr.addText(titleText);
-  rTitle.font = Font.boldSystemFont(9.5);
-  rTitle.textColor = new Color(m === 'gym' ? THEME.cyan : (m === 'overdue' ? THEME.amber : THEME.textMuted));
-  rTitle.lineLimit = 1;
-  rhdr.addSpacer();
-  const syncEl = rhdr.addText(`${meta.offline ? 'Off ' : '↻ '}${formatTimeHHMM(meta.syncedAt)}`);
-  syncEl.font = Font.mediumMonospacedSystemFont(8.5);
-  syncEl.textColor = new Color(meta.offline ? THEME.amber : THEME.textDim);
-  syncEl.url = getWidgetRefreshUrl();
+        ? `Việc hôm nay · ${summary.dateLabel}`
+        : `Hôm nay · ${summary.dateLabel}`;
+  const tMain = titleCol.addText(mainTitle);
+  tMain.font = Font.boldSystemFont(13);
+  tMain.textColor = new Color(THEME.text);
+  tMain.lineLimit = 1;
 
-  right.addSpacer(6);
+  const subMeta = m === 'gym'
+    ? `${summary.dateLabel} · ${summary.gym.doneEx}/${summary.gym.totalEx} bài · ${summary.gym.doneSets}/${summary.gym.totalSets} hiệp`
+    : countVal === 0
+      ? `Hoàn thành 100% (${doneVal}/${totalVal})`
+      : `Còn ${countVal} mục chưa xong · ${barPct}%`;
+  const tSub = titleCol.addText(subMeta);
+  tSub.font = Font.mediumSystemFont(9.5);
+  tSub.textColor = new Color(THEME.textMuted);
+  tSub.lineLimit = 1;
 
+  hdr.addSpacer();
+
+  // Mini circular progress ring on the right
+  const ringLabel = countVal === 0 ? '✓' : String(countVal);
+  const ringImg = hdr.addImage(
+    drawMiniRingImage(28, countVal === 0 ? 100 : barPct, accentHex, THEME.track, ringLabel, countVal === 0 ? accentHex : THEME.text)
+  );
+  ringImg.imageSize = new Size(28, 28);
+
+  w.addSpacer(6);
+
+  // Full-width subtle progress bar
+  const bar = w.addImage(drawProgressBarImage(300, 3.5, countVal === 0 ? 100 : barPct, accentHex, THEME.track));
+  bar.imageSize = new Size(300, 3.5);
+
+  w.addSpacer(7);
+
+  // === FULL-WIDTH SPACIOUS ITEM LIST ===
   if (items.length === 0) {
-    right.addSpacer();
-    const okRow = right.addStack();
-    okRow.centerAlignContent();
-    addSafeSymbol(okRow, 'checkmark.seal.fill', 18, new Color(THEME.emeraldSoft));
-    okRow.addSpacer(6);
-    const okTxt = okRow.addText('Hôm nay đã xong hết!');
-    okTxt.font = Font.boldSystemFont(13);
-    okTxt.textColor = new Color(THEME.emeraldSoft);
-    right.addSpacer(3);
-    const subOk = right.addText(
-      summary.overdueCount > 0
-        ? `Chạm để xử lý ${summary.overdueCount} việc quá hạn →`
-        : 'Chạm để mở Checklist 24/7 →'
-    );
-    subOk.font = Font.systemFont(10);
-    subOk.textColor = new Color(THEME.textMuted);
-    right.addSpacer();
+    w.addSpacer();
+    const okCard = w.addStack();
+    okCard.centerAlignContent();
+    okCard.backgroundColor = new Color(THEME.card, THEME.cardOpacity || 0.72);
+    okCard.cornerRadius = 11;
+    okCard.borderColor = new Color(THEME.cardBorder);
+    okCard.borderWidth = 0.8;
+    okCard.setPadding(10, 12, 10, 12);
+    addSafeSymbol(okCard, 'checkmark.seal.fill', 18, new Color(THEME.emeraldSoft));
+    okCard.addSpacer(8);
+    const okCol = okCard.addStack();
+    okCol.layoutVertically();
+    const ok1 = okCol.addText(m === 'gym' ? 'Đã xong 100% buổi tập hôm nay!' : 'Hôm nay đã xong toàn bộ!');
+    ok1.font = Font.boldSystemFont(12.5);
+    ok1.textColor = new Color(THEME.emeraldSoft);
+    const ok2 = okCol.addText('Chạm để xem chi tiết hoặc lên lịch ngày mai');
+    ok2.font = Font.mediumSystemFont(9.5);
+    ok2.textColor = new Color(THEME.textMuted);
+    w.addSpacer();
   } else {
     const maxRows = 4;
+    const listCard = w.addStack();
+    listCard.layoutVertically();
+    listCard.backgroundColor = new Color(THEME.card, THEME.cardOpacity || 0.72);
+    listCard.cornerRadius = 11;
+    listCard.borderColor = new Color(THEME.cardBorder);
+    listCard.borderWidth = 0.8;
+    listCard.setPadding(7, 10, 7, 10);
+    listCard.spacing = 4.5;
+
     for (let i = 0; i < Math.min(maxRows, items.length); i++) {
-      addTaskRow(right, items[i], { fontSize: 11.2, showBadge: true });
-      if (i < Math.min(maxRows, items.length) - 1) right.addSpacer(5.5);
+      addTaskRow(listCard, items[i], { fontSize: 11.4, showBadge: true });
     }
-    right.addSpacer();
-    const footer = right.addStack();
-    footer.centerAlignContent();
-    const more = items.length > maxRows ? `+${items.length - maxRows} mục chưa làm` : `${summary.doneToday}/${summary.totalToday} đã tick`;
-    const mEl = footer.addText(more);
-    mEl.font = Font.semiboldSystemFont(9);
-    mEl.textColor = new Color(THEME.textDim);
-    footer.addSpacer();
-    const openEl = footer.addText('Mở Checklist →');
-    openEl.font = Font.boldSystemFont(9);
-    openEl.textColor = new Color(THEME.emeraldSoft);
+    w.addSpacer();
   }
+
+  // Ultra-clean 1-line footer
+  const foot = w.addStack();
+  foot.centerAlignContent();
+  const moreTxt = items.length > 4
+    ? `+${items.length - 4} mục nữa hôm nay`
+    : (countVal === 0 ? '100% hoàn thành' : `${doneVal}/${totalVal} đã hoàn thành`);
+  const fL = foot.addText(moreTxt);
+  fL.font = Font.semiboldSystemFont(9);
+  fL.textColor = new Color(THEME.textDim);
+  foot.addSpacer();
+
+  const syncEl = foot.addText(`${meta.offline ? 'Offline · ' : '↻ '}${formatTimeHHMM(meta.syncedAt)}`);
+  syncEl.font = Font.mediumMonospacedSystemFont(8.8);
+  syncEl.textColor = new Color(meta.offline ? THEME.amber : THEME.textDim);
+  syncEl.url = getWidgetRefreshUrl();
 
   return w;
 }
@@ -1764,27 +1984,28 @@ function buildLargeWidget(summary, mode, meta) {
   const w = new ListWidget();
   w.backgroundGradient = makeDarkGradient();
   w.url = getWidgetOpenWebUrl();
-  w.setPadding(15, 16, 13, 16);
+  w.setPadding(15, 16, 12, 16);
 
-  const m = String(mode || 'all').toLowerCase();
+  const m = normalizeWidgetMode(mode, 'all');
+  const accentHex = m === 'gym' ? THEME.cyan : (m === 'overdue' ? THEME.amber : THEME.emeraldSoft);
 
-  // === TOP HEADER ===
+  // === APPLE-NATIVE TOP HEADER ===
   const hdr = w.addStack();
   hdr.centerAlignContent();
-  hdr.spacing = 8;
+  hdr.spacing = 9;
 
   const iconBox = hdr.addStack();
-  iconBox.size = new Size(26, 26);
+  iconBox.size = new Size(28, 28);
   iconBox.cornerRadius = 8;
-  iconBox.backgroundColor = new Color(THEME.emerald, 0.2);
+  iconBox.backgroundColor = new Color(accentHex, THEME.badgeOpacity || 0.16);
   iconBox.centerAlignContent();
   iconBox.setPadding(5, 5, 5, 5);
-  addSafeSymbol(iconBox, 'checkmark.shield.fill', 15, new Color(THEME.emeraldSoft));
+  addSafeSymbol(iconBox, m === 'gym' ? 'dumbbell.fill' : 'checkmark.circle.fill', 15, new Color(accentHex));
 
   const titleCol = hdr.addStack();
   titleCol.layoutVertically();
   const hMain = titleCol.addText(summary.dateLabel);
-  hMain.font = Font.boldSystemFont(14);
+  hMain.font = Font.boldSystemFont(14.5);
   hMain.textColor = new Color(THEME.text);
   hMain.lineLimit = 1;
   const hSub = titleCol.addText(
@@ -1798,19 +2019,14 @@ function buildLargeWidget(summary, mode, meta) {
 
   hdr.addSpacer();
 
-  if (summary.overdueCount > 0) {
-    const ov = hdr.addStack();
-    ov.backgroundColor = new Color(THEME.amber, 0.16);
-    ov.cornerRadius = 8;
-    ov.setPadding(4, 7, 4, 7);
-    const ovt = ov.addText(`⚠ ${summary.overdueCount} trễ`);
-    ovt.font = Font.boldSystemFont(10);
-    ovt.textColor = new Color(THEME.amber);
-  }
+  const ringImg = hdr.addImage(
+    drawMiniRingImage(32, summary.allDoneToday ? 100 : summary.pct, accentHex, THEME.track, summary.allDoneToday ? '✓' : `${summary.pct}%`, summary.allDoneToday ? accentHex : THEME.text)
+  );
+  ringImg.imageSize = new Size(32, 32);
 
   w.addSpacer(8);
-  const bar = w.addImage(drawProgressBarImage(290, 6, summary.pct, THEME.emerald));
-  bar.imageSize = new Size(290, 6);
+  const bar = w.addImage(drawProgressBarImage(296, 4.5, summary.pct, accentHex, THEME.track));
+  bar.imageSize = new Size(296, 4.5);
   w.addSpacer(10);
 
   if (m === 'overdue') {
@@ -1820,7 +2036,7 @@ function buildLargeWidget(summary, mode, meta) {
     w.addSpacer(6);
     const list = summary.overdueTasks.slice(0, 9).map((o) => ({ ...o, isOverdue: true }));
     if (list.length === 0) {
-      const ok = w.addText('✓ Tuyệt vời, không còn việc quá hạn!');
+      const ok = w.addText('✓ Không còn việc quá hạn!');
       ok.font = Font.semiboldSystemFont(12);
       ok.textColor = new Color(THEME.emeraldSoft);
     } else {
@@ -1848,22 +2064,17 @@ function buildLargeWidget(summary, mode, meta) {
     // === SECTION 1: VIỆC CÁ NHÂN HÔM NAY ===
     const card1 = w.addStack();
     card1.layoutVertically();
-    card1.backgroundColor = new Color(THEME.card, 0.85);
+    card1.backgroundColor = new Color(THEME.card, THEME.cardOpacity || 0.72);
     card1.cornerRadius = 12;
     card1.borderColor = new Color(THEME.cardBorder);
-    card1.borderWidth = 1;
+    card1.borderWidth = 0.8;
     card1.setPadding(9, 11, 9, 11);
 
     const c1Hdr = card1.addStack();
     c1Hdr.centerAlignContent();
-    const showOverdueFallback = summary.pendingNormal.length === 0 && summary.overdueTasks.filter((o) => !o.isGym).length > 0;
-    const c1Title = c1Hdr.addText(
-      showOverdueFallback
-        ? `VIỆC CÁ NHÂN QUÁ HẠN (${summary.overdueNormalCount})`
-        : `VIỆC HÔM NAY (${summary.pendingNormal.length} chưa xong)`
-    );
+    const c1Title = c1Hdr.addText(`VIỆC HÔM NAY (${summary.pendingNormal.length} chưa xong)`);
     c1Title.font = Font.boldSystemFont(9.5);
-    c1Title.textColor = new Color(showOverdueFallback ? THEME.amber : THEME.emeraldSoft);
+    c1Title.textColor = new Color(THEME.emeraldSoft);
     c1Hdr.addSpacer();
     if (summary.doneNormalCount > 0) {
       const dt = c1Hdr.addText(`${summary.doneNormalCount} đã xong`);
@@ -1872,9 +2083,7 @@ function buildLargeWidget(summary, mode, meta) {
     }
 
     card1.addSpacer(5);
-    const taskRows = showOverdueFallback
-      ? summary.overdueTasks.filter((o) => !o.isGym).slice(0, 3).map((o) => ({ ...o, isOverdue: true }))
-      : summary.pendingNormal.slice(0, 4);
+    const taskRows = summary.pendingNormal.slice(0, 4);
 
     if (taskRows.length === 0) {
       const ok = card1.addText('✓ Đã xong toàn bộ việc cá nhân!');
@@ -1885,7 +2094,7 @@ function buildLargeWidget(summary, mode, meta) {
         addTaskRow(card1, taskRows[i], { fontSize: 11.5, showBadge: true });
         if (i < taskRows.length - 1) card1.addSpacer(4.5);
       }
-      if (!showOverdueFallback && summary.pendingNormal.length > 4) {
+      if (summary.pendingNormal.length > 4) {
         card1.addSpacer(3);
         const mr = card1.addText(`+${summary.pendingNormal.length - 4} việc khác hôm nay...`);
         mr.font = Font.mediumSystemFont(9.5);
@@ -1898,10 +2107,10 @@ function buildLargeWidget(summary, mode, meta) {
     // === SECTION 2: GYM HÔM NAY ===
     const card2 = w.addStack();
     card2.layoutVertically();
-    card2.backgroundColor = new Color(THEME.card, 0.85);
+    card2.backgroundColor = new Color(THEME.card, THEME.cardOpacity || 0.72);
     card2.cornerRadius = 12;
     card2.borderColor = new Color(THEME.cardBorder);
-    card2.borderWidth = 1;
+    card2.borderWidth = 0.8;
     card2.setPadding(9, 11, 9, 11);
 
     const c2Hdr = card2.addStack();
@@ -1946,19 +2155,17 @@ function buildLargeWidget(summary, mode, meta) {
 
   w.addSpacer();
 
-  // === FOOTER ===
+  // === CLEAN MINIMAL FOOTER ===
   const foot = w.addStack();
   foot.centerAlignContent();
-  const ftL = foot.addText(
-    `${meta.offline ? 'Offline ' : '↻ '}${formatTimeHHMM(meta.syncedAt)}`
-  );
+  const ftL = foot.addText(`${meta.offline ? 'Offline ' : '↻ '}${formatTimeHHMM(meta.syncedAt)}`);
   ftL.font = Font.mediumMonospacedSystemFont(9);
   ftL.textColor = new Color(meta.offline ? THEME.amber : THEME.textDim);
   ftL.url = getWidgetRefreshUrl();
   foot.addSpacer();
-  const ftR = foot.addText('Mở Checklist →');
-  ftR.font = Font.boldSystemFont(9.5);
-  ftR.textColor = new Color(THEME.emeraldSoft);
+  const ftR = foot.addText(`${summary.doneToday}/${summary.totalToday} xong`);
+  ftR.font = Font.semiboldSystemFont(9);
+  ftR.textColor = new Color(THEME.textDim);
 
   return w;
 }
@@ -2077,10 +2284,12 @@ async function main() {
       hasShortcutParam
     );
 
-  const rawMode =
+  const rawParam =
     (isHeadlessShortcut ? rawShortcutInput : (qp.mode || args.widgetParameter)) ||
     (isHeadlessShortcut ? 'notify' : 'all');
-  const mode = normalizeWidgetMode(rawMode, isHeadlessShortcut ? 'notify' : 'all');
+  const parsedParam = parseWidgetParamAndTheme(rawParam, isHeadlessShortcut ? 'notify' : 'all');
+  const mode = parsedParam.mode;
+  applyWidgetTheme(qp.theme || parsedParam.theme);
 
   let sess = loadSessionFromKeychain();
 
@@ -2265,9 +2474,11 @@ async function main() {
     return;
   }
 
+  const curThemeId = loadSavedWidgetThemeId();
   const menu = new Alert();
   menu.title = `✅ Vault E2EE đã kết nối (${result.summary.dateLabel})`;
-  menu.message = `Chưa làm hôm nay: ${result.summary.pendingToday} · Quá hạn: ${result.summary.overdueCount}\nGym: ${result.summary.gym.name} (${result.summary.gym.doneEx}/${result.summary.gym.totalEx} bài)`;
+  menu.message = `Chưa làm hôm nay: ${result.summary.pendingToday} · Theme hiện tại: ${curThemeId.toUpperCase()}\nGym: ${result.summary.gym.name} (${result.summary.gym.doneEx}/${result.summary.gym.totalEx} bài)`;
+  menu.addAction('🎨 Đổi giao diện Widget (5 Theme)');
   menu.addAction('📱 Xem thử Widget Vừa (4×2)');
   menu.addAction('📋 Xem thử Widget Lớn (4×4)');
   menu.addAction('🔲 Xem thử Widget Nhỏ (2×2)');
@@ -2279,24 +2490,39 @@ async function main() {
 
   const choice = await menu.presentSheet();
   const meta = { offline: result.offline, syncedAt: result.syncedAt };
-  if (choice === 0) await buildWidgetForFamily('medium', result.summary, 'all', meta).presentMedium();
-  else if (choice === 1) await buildWidgetForFamily('large', result.summary, 'all', meta).presentLarge();
-  else if (choice === 2) await buildWidgetForFamily('small', result.summary, 'all', meta).presentSmall();
-  else if (choice === 3) {
+  if (choice === 0) {
+    const themeOrder = ['midnight', 'warm', 'glass', 'amoled', 'light'];
+    const tMenu = new Alert();
+    tMenu.title = '🎨 Chọn giao diện Widget';
+    tMenu.message = 'Áp dụng chung cho tất cả Widget (hoặc ghi riêng từng ô bằng Parameter, vd: gym | warm, tasks | light).';
+    for (const id of themeOrder) {
+      const mark = id === curThemeId ? '✓ ' : '';
+      tMenu.addAction(`${mark}${WIDGET_THEMES[id].label}`);
+    }
+    tMenu.addCancelAction('Hủy');
+    const ti = await tMenu.presentSheet();
+    if (ti >= 0 && ti < themeOrder.length) {
+      saveWidgetThemeId(themeOrder[ti]);
+      await buildWidgetForFamily('medium', result.summary, 'gym', meta).presentMedium();
+    }
+  } else if (choice === 1) await buildWidgetForFamily('medium', result.summary, 'all', meta).presentMedium();
+  else if (choice === 2) await buildWidgetForFamily('large', result.summary, 'all', meta).presentLarge();
+  else if (choice === 3) await buildWidgetForFamily('small', result.summary, 'all', meta).presentSmall();
+  else if (choice === 4) {
     const rw = buildWidgetForFamily('accessoryRectangular', result.summary, 'all', meta);
     if (typeof rw.presentAccessoryRectangular === 'function') await rw.presentAccessoryRectangular();
     else await rw.presentSmall();
-  } else if (choice === 4) {
+  } else if (choice === 5) {
     const preview = new Alert();
     preview.title = '🔔 Nội dung Shortcut sẽ báo';
     const msg = formatShortcutReminder(result.summary, 'notify');
     preview.message = msg || '(Trống — Hôm nay đã xong 100%, Shortcut sẽ im lặng không làm phiền!)';
     preview.addAction('OK');
     await preview.presentAlert();
-  } else if (choice === 5) {
+  } else if (choice === 6) {
     recordWidgetLaunch();
     Safari.open(`${CHECKLIST_WEB_URL}?from=widget`);
-  } else if (choice === 6) {
+  } else if (choice === 7) {
     await logoutInApp(sess);
     const done = new Alert();
     done.title = 'Đã đăng xuất';
