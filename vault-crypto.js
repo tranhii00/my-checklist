@@ -322,7 +322,10 @@
       headers['Content-Type'] = 'application/json';
       fetchOpts.body = typeof options.body === 'string' ? options.body : JSON.stringify(options.body);
     }
-    if (options.keepalive) fetchOpts.keepalive = true;
+    // Browsers enforce a hard 64KB cap on fetch keepalive bodies (throws TypeError if exceeded)
+    if (options.keepalive && (!fetchOpts.body || fetchOpts.body.length <= 60000)) {
+      fetchOpts.keepalive = true;
+    }
     if (options.signal) fetchOpts.signal = options.signal;
 
     const res = await fetch(baseUrl + path, fetchOpts);

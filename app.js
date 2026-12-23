@@ -238,8 +238,10 @@ function playTaskCompleteSound() {
 // ==========================================
 // 4. STORAGE & CLOUDFLARE E2EE VAULT SYNC ENGINE
 // ==========================================
+let launchedFromWidget = false;
+
 function initConfigFromUrlOrStorage() {
-  // Immediately scrub any legacy gist/token URL hash fragments or ?pin= query params from URL bar & history
+  // Immediately scrub any legacy gist/token URL hash fragments, ?pin=, or ?from=widget from URL bar & history
   try {
     const u = new URL(window.location.href);
     let dirtyUrl = false;
@@ -249,6 +251,11 @@ function initConfigFromUrlOrStorage() {
     }
     if (u.searchParams.has('pin')) {
       u.searchParams.delete('pin');
+      dirtyUrl = true;
+    }
+    if (u.searchParams.get('from') === 'widget') {
+      launchedFromWidget = true;
+      u.searchParams.delete('from');
       dirtyUrl = true;
     }
     if (dirtyUrl) {
@@ -740,7 +747,7 @@ function triggerCloudGymSync() {
   gymDebounceTimer = setTimeout(() => {
     gymDebounceTimer = null;
     pushCloudGymData(false);
-  }, 1100);
+  }, 250);
 }
 
 async function pushCloudGymData(isManual = false, options = {}) {
@@ -988,11 +995,13 @@ async function pushCloudData(isManual = false, options = {}) {
     const filesPayload = {
       'checklist_data.json': appData
     };
-    if (sheetsData && Array.isArray(sheetsData.sheets) && sheetsData.sheets.length > 0) {
+    const sheetsDirty = localStorage.getItem(STORAGE_KEY_SHEETS_DIRTY) === '1';
+    if ((isManual || sheetsDirty) && sheetsData && Array.isArray(sheetsData.sheets) && sheetsData.sheets.length > 0) {
       if (!sheetsData.updatedAt) sheetsData.updatedAt = Date.now();
       filesPayload['sheets_data.json'] = sheetsData;
     }
-    if (window.GymPlan && gymData && typeof gymData === 'object') {
+    const gymDirty = localStorage.getItem(STORAGE_KEY_GYM_DIRTY) === '1';
+    if ((isManual || gymDirty) && window.GymPlan && gymData && typeof gymData === 'object') {
       if (!gymData.updatedAt) gymData.updatedAt = Date.now();
       filesPayload['gym_data.json'] = gymData;
     }
@@ -1034,7 +1043,7 @@ function triggerCloudSync() {
   syncDebounceTimer = setTimeout(() => {
     syncDebounceTimer = null;
     pushCloudData(false);
-  }, 1000); // 1s debounce
+  }, 250); // Fast 250ms debounce so iOS ticks upload before user exits Safari
 }
 
 // ==========================================
@@ -5828,7 +5837,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const preloadIosWidgetCode = () => {
     if (cachedIosWidgetCode) return Promise.resolve(cachedIosWidgetCode);
     if (loadingIosWidgetPromise) return loadingIosWidgetPromise;
-    loadingIosWidgetPromise = fetch('./ios-widget/ChecklistWidget.js?v=20261208_v21', { cache: 'no-store' })
+    loadingIosWidgetPromise = fetch('./ios-widget/ChecklistWidget.js?v=20261223_v22', { cache: 'no-store' })
       .then((res) => {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.text();
@@ -5952,6 +5961,46 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
+  // Slim Widget return banner (shown ONLY when opened via ?from=widget)
+  const widgetBar = document.getElementById('widgetReturnBar');
+  const syncWidgetReturnBarVisibility = () => {
+    if (!widgetBar) return;
+    const unlocked = Boolean(window.VaultClient && window.VaultClient.isUnlocked());
+    widgetBar.classList.toggle('hidden', !(launchedFromWidget && unlocked));
+  };
+  const btnDismissWidgetBar = document.getElementById('btnDismissWidgetBar');
+  if (btnDismissWidgetBar) {
+    btnDismissWidgetBar.onclick = () => {
+      launchedFromWidget = false;
+      syncWidgetReturnBarVisibility();
+    };
+  }
+  const btnRefreshWidgetNow = document.getElementById('btnRefreshIosWidgetNow');
+  if (btnRefreshWidgetNow) {
+    btnRefreshWidgetNow.onclick = async () => {
+      btnRefreshWidgetNow.disabled = true;
+      const origHtml = btnRefreshWidgetNow.innerHTML;
+      btnRefreshWidgetNow.textContent = 'Đang đồng bộ...';
+      try {
+        if (syncDebounceTimer) {
+          clearTimeout(syncDebounceTimer);
+          syncDebounceTimer = null;
+          await pushCloudData(false);
+        }
+        if (gymDebounceTimer) {
+          clearTimeout(gymDebounceTimer);
+          gymDebounceTimer = null;
+          await pushCloudGymData(false);
+        }
+      } catch (_) {}
+      btnRefreshWidgetNow.disabled = false;
+      btnRefreshWidgetNow.innerHTML = origHtml;
+      refreshIcons();
+      window.location.href = 'scriptable:///run?scriptName=ChecklistWidget&action=refresh';
+    };
+  }
+  window.syncWidgetReturnBarVisibility = syncWidgetReturnBarVisibility;
+
   // Vault Lock Screen password eye toggle
   const btnToggleVaultEye = document.getElementById('btnToggleVaultPwdVis');
   const inputVaultPwd = document.getElementById('inputVaultPassword');
@@ -5992,6 +6041,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         if (pwdEl) pwdEl.value = '';
         hideVaultLockScreen();
+        if (typeof window.syncWidgetReturnBarVisibility === 'function') window.syncWidgetReturnBarVisibility();
         loadLocalData();
         loadLocalGymData();
         loadLocalSheetsData();
@@ -6170,6 +6220,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // 9. Gate initial render strictly on unlocked E2EE Vault session
   if (window.VaultClient && window.VaultClient.isUnlocked()) {
     hideVaultLockScreen();
+    if (typeof window.syncWidgetReturnBarVisibility === 'function') window.syncWidgetReturnBarVisibility();
     setChecklistViewMode('day');
     fetchCloudData(false);
   } else {

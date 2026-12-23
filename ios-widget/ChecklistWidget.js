@@ -20,6 +20,7 @@
  * - "notify"           : (Shortcuts) Tóm tắt việc + Gym hôm nay (trả RỖNG nếu đã xong 100%)
  * - "notify_gym"       : (Shortcuts) Chỉ nhắc buổi tập Gym hôm nay (trả RỖNG nếu tập xong/nghỉ)
  * - "notify_all"       : (Shortcuts) Nhắc cả việc quá hạn ngay cả khi hôm nay đã xong
+ * - "needs_refresh"    : (Shortcuts Automation Khi đóng Safari) Trả "1" nếu vừa mở web từ Widget & có tick mới
  */
 
 const DEFAULT_API_URL = 'https://my-vault-api.phamtranhuy.workers.dev';
@@ -28,8 +29,10 @@ const KEYCHAIN_KEY = 'cf_vault_widget_session_v1';
 const CACHE_CHECKLIST_FILE = 'cf_vault_widget_checklist_enc_v1.json';
 const CACHE_GYM_FILE = 'cf_vault_widget_gym_enc_v1.json';
 const CACHE_META_FILE = 'cf_vault_widget_meta_v1.json';
+const CACHE_LAUNCH_FILE = 'cf_vault_widget_launch_v1.json';
 const REQUEST_TIMEOUT_SEC = 9;
-const REFRESH_INTERVAL_MIN = 15;
+const REFRESH_INTERVAL_MIN = 5;
+const WIDGET_LAUNCH_WINDOW_MS = 60 * 60 * 1000; // 60 phút (đủ cho cả buổi tập Gym)
 
 // Lịch Gym mặc định khớp 100% với my-checklist-web/gym-data.js
 const GYM_PLAN_DAY_MAP = {
@@ -888,20 +891,40 @@ function clearSessionAndEncryptedCache() {
   try {
     const fm = FileManager.local();
     const dir = fm.cacheDirectory();
-    for (const name of [CACHE_CHECKLIST_FILE, CACHE_GYM_FILE, CACHE_META_FILE]) {
+    for (const name of [CACHE_CHECKLIST_FILE, CACHE_GYM_FILE, CACHE_META_FILE, CACHE_LAUNCH_FILE]) {
       const p = fm.joinPath(dir, name);
       if (fm.fileExists(p)) fm.remove(p);
     }
   } catch (_) {}
 }
 
-function saveEncryptedCache(checklistPayload, gymPayload) {
+function sleepMs(ms) {
+  const delay = Math.max(0, Number(ms) || 0);
+  return new Promise((resolve) => {
+    if (typeof Timer !== 'undefined' && typeof Timer.schedule === 'function') {
+      Timer.schedule(delay, false, resolve);
+    } else if (typeof setTimeout === 'function') {
+      setTimeout(resolve, delay);
+    } else {
+      resolve();
+    }
+  });
+}
+
+function saveEncryptedCache(checklistPayload, gymPayload, metaExtra = {}) {
   try {
     const fm = FileManager.local();
     const dir = fm.cacheDirectory();
     if (checklistPayload) fm.writeString(fm.joinPath(dir, CACHE_CHECKLIST_FILE), checklistPayload);
     if (gymPayload) fm.writeString(fm.joinPath(dir, CACHE_GYM_FILE), gymPayload);
-    fm.writeString(fm.joinPath(dir, CACHE_META_FILE), JSON.stringify({ cachedAt: Date.now() }));
+    fm.writeString(
+      fm.joinPath(dir, CACHE_META_FILE),
+      JSON.stringify({
+        cachedAt: Date.now(),
+        checklistUpdatedAt: Number(metaExtra.checklistUpdatedAt) || 0,
+        gymUpdatedAt: Number(metaExtra.gymUpdatedAt) || 0
+      })
+    );
   } catch (_) {}
 }
 
@@ -914,15 +937,66 @@ function readEncryptedCache() {
     const mp = fm.joinPath(dir, CACHE_META_FILE);
     const checklistPayload = fm.fileExists(cp) ? fm.readString(cp) : null;
     const gymPayload = fm.fileExists(gp) ? fm.readString(gp) : null;
-    let cachedAt = null;
+    let meta = {};
     if (fm.fileExists(mp)) {
-      cachedAt = JSON.parse(fm.readString(mp)).cachedAt || null;
+      meta = JSON.parse(fm.readString(mp)) || {};
     }
     if (!checklistPayload && !gymPayload) return null;
-    return { checklistPayload, gymPayload, cachedAt };
+    return {
+      checklistPayload,
+      gymPayload,
+      cachedAt: meta.cachedAt || null,
+      checklistUpdatedAt: Number(meta.checklistUpdatedAt) || 0,
+      gymUpdatedAt: Number(meta.gymUpdatedAt) || 0
+    };
   } catch (_) {
     return null;
   }
+}
+
+function readCacheMetaOnly() {
+  try {
+    const fm = FileManager.local();
+    const mp = fm.joinPath(fm.cacheDirectory(), CACHE_META_FILE);
+    if (!fm.fileExists(mp)) return {};
+    return JSON.parse(fm.readString(mp)) || {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function recordWidgetLaunch() {
+  try {
+    const fm = FileManager.local();
+    const meta = readCacheMetaOnly();
+    fm.writeString(
+      fm.joinPath(fm.cacheDirectory(), CACHE_LAUNCH_FILE),
+      JSON.stringify({
+        openedAt: Date.now(),
+        checklistUpdatedAt: Number(meta.checklistUpdatedAt) || 0,
+        gymUpdatedAt: Number(meta.gymUpdatedAt) || 0
+      })
+    );
+  } catch (_) {}
+}
+
+function readWidgetLaunch() {
+  try {
+    const fm = FileManager.local();
+    const lp = fm.joinPath(fm.cacheDirectory(), CACHE_LAUNCH_FILE);
+    if (!fm.fileExists(lp)) return null;
+    return JSON.parse(fm.readString(lp)) || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function clearWidgetLaunch() {
+  try {
+    const fm = FileManager.local();
+    const lp = fm.joinPath(fm.cacheDirectory(), CACHE_LAUNCH_FILE);
+    if (fm.fileExists(lp)) fm.remove(lp);
+  } catch (_) {}
 }
 
 async function httpJson(url, options = {}) {
@@ -990,7 +1064,9 @@ async function fetchAndDecryptWidgetData(sess) {
     ]);
     const cPayload = cRes?.item?.payload || null;
     const gPayload = gRes?.item?.payload || null;
-    saveEncryptedCache(cPayload, gPayload);
+    const checklistUpdatedAt = Number(cRes?.item?.updatedAt) || 0;
+    const gymUpdatedAt = Number(gRes?.item?.updatedAt) || 0;
+    saveEncryptedCache(cPayload, gPayload, { checklistUpdatedAt, gymUpdatedAt });
 
     const checklistObj = cPayload ? decryptVaultEnvelopePureJs(cPayload, sess.encKeyHex) : { tasks: [] };
     const gymObj = gPayload ? decryptVaultEnvelopePureJs(gPayload, sess.encKeyHex) : { workoutGroups: [], dailyLogs: {} };
@@ -999,6 +1075,8 @@ async function fetchAndDecryptWidgetData(sess) {
       ok: true,
       offline: false,
       syncedAt: Date.now(),
+      checklistUpdatedAt,
+      gymUpdatedAt,
       summary: computeDailySummary(checklistObj, gymObj)
     };
   } catch (err) {
@@ -1022,6 +1100,8 @@ async function fetchAndDecryptWidgetData(sess) {
           ok: true,
           offline: true,
           syncedAt: cached.cachedAt || Date.now(),
+          checklistUpdatedAt: cached.checklistUpdatedAt || 0,
+          gymUpdatedAt: cached.gymUpdatedAt || 0,
           summary: computeDailySummary(checklistObj, gymObj)
         };
       } catch (_) {}
@@ -1154,14 +1234,32 @@ function drawCircularGaugeImage(size, pct, centerText, subText) {
   return dc.getImage();
 }
 
-function getScriptRunUrl() {
-  return `scriptable:///run?scriptName=${encodeURIComponent(Script.name())}`;
+function getScriptRunUrl(queryParams = null) {
+  let base = `scriptable:///run?scriptName=${encodeURIComponent(Script.name())}`;
+  if (queryParams && typeof queryParams === 'object') {
+    const parts = [];
+    for (const [k, v] of Object.entries(queryParams)) {
+      if (v !== undefined && v !== null && String(v) !== '') {
+        parts.push(`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`);
+      }
+    }
+    if (parts.length > 0) base += '&' + parts.join('&');
+  }
+  return base;
+}
+
+function getWidgetOpenWebUrl() {
+  return getScriptRunUrl({ action: 'open_web' });
+}
+
+function getWidgetRefreshUrl() {
+  return getScriptRunUrl({ action: 'refresh' });
 }
 
 function buildStatusWidget(family, title, subtitle, isAuthError) {
   const w = new ListWidget();
   const isAccessory = String(family || '').startsWith('accessory');
-  w.url = isAuthError ? getScriptRunUrl() : CHECKLIST_WEB_URL;
+  w.url = isAuthError ? getScriptRunUrl() : getWidgetOpenWebUrl();
   w.refreshAfterDate = new Date(Date.now() + REFRESH_INTERVAL_MIN * 60 * 1000);
 
   if (family === 'accessoryInline') {
@@ -1283,7 +1381,7 @@ function getFilteredItems(summary, mode) {
 
 function buildAccessoryInline(summary, mode) {
   const w = new ListWidget();
-  w.url = CHECKLIST_WEB_URL;
+  w.url = getWidgetOpenWebUrl();
   const m = String(mode || 'all').toLowerCase();
   let line = '';
   if (m === 'gym') {
@@ -1306,7 +1404,7 @@ function buildAccessoryInline(summary, mode) {
 
 function buildAccessoryCircular(summary, mode) {
   const w = new ListWidget();
-  w.url = CHECKLIST_WEB_URL;
+  w.url = getWidgetOpenWebUrl();
   w.setPadding(0, 0, 0, 0);
   const m = String(mode || 'all').toLowerCase();
   let pct = summary.pct;
@@ -1332,7 +1430,7 @@ function buildAccessoryCircular(summary, mode) {
 
 function buildAccessoryRectangular(summary, mode) {
   const w = new ListWidget();
-  w.url = CHECKLIST_WEB_URL;
+  w.url = getWidgetOpenWebUrl();
   w.setPadding(2, 2, 2, 2);
 
   const m = String(mode || 'all').toLowerCase();
@@ -1400,7 +1498,7 @@ function buildAccessoryRectangular(summary, mode) {
 function buildSmallWidget(summary, mode, meta) {
   const w = new ListWidget();
   w.backgroundGradient = makeDarkGradient();
-  w.url = CHECKLIST_WEB_URL;
+  w.url = getWidgetOpenWebUrl();
   w.setPadding(12, 12, 11, 12);
 
   const m = String(mode || 'all').toLowerCase();
@@ -1498,7 +1596,7 @@ function buildSmallWidget(summary, mode, meta) {
 function buildMediumWidget(summary, mode, meta) {
   const w = new ListWidget();
   w.backgroundGradient = makeDarkGradient();
-  w.url = CHECKLIST_WEB_URL;
+  w.url = getWidgetOpenWebUrl();
   w.setPadding(13, 14, 12, 14);
 
   const m = String(mode || 'all').toLowerCase();
@@ -1600,9 +1698,10 @@ function buildMediumWidget(summary, mode, meta) {
   rTitle.textColor = new Color(m === 'gym' ? THEME.cyan : (m === 'overdue' ? THEME.amber : THEME.textMuted));
   rTitle.lineLimit = 1;
   rhdr.addSpacer();
-  const syncEl = rhdr.addText(`${meta.offline ? 'Off ' : ''}${formatTimeHHMM(meta.syncedAt)}`);
+  const syncEl = rhdr.addText(`${meta.offline ? 'Off ' : '↻ '}${formatTimeHHMM(meta.syncedAt)}`);
   syncEl.font = Font.mediumMonospacedSystemFont(8.5);
   syncEl.textColor = new Color(meta.offline ? THEME.amber : THEME.textDim);
+  syncEl.url = getWidgetRefreshUrl();
 
   right.addSpacer(6);
 
@@ -1649,7 +1748,7 @@ function buildMediumWidget(summary, mode, meta) {
 function buildLargeWidget(summary, mode, meta) {
   const w = new ListWidget();
   w.backgroundGradient = makeDarkGradient();
-  w.url = CHECKLIST_WEB_URL;
+  w.url = getWidgetOpenWebUrl();
   w.setPadding(15, 16, 13, 16);
 
   const m = String(mode || 'all').toLowerCase();
@@ -1836,10 +1935,11 @@ function buildLargeWidget(summary, mode, meta) {
   const foot = w.addStack();
   foot.centerAlignContent();
   const ftL = foot.addText(
-    `E2EE D1 · ${meta.offline ? 'Offline ' : 'Cập nhật '}${formatTimeHHMM(meta.syncedAt)}`
+    `E2EE D1 · ${meta.offline ? 'Offline ' : '↻ '}${formatTimeHHMM(meta.syncedAt)}`
   );
   ftL.font = Font.mediumMonospacedSystemFont(9);
   ftL.textColor = new Color(meta.offline ? THEME.amber : THEME.textDim);
+  ftL.url = getWidgetRefreshUrl();
   foot.addSpacer();
   const ftR = foot.addText('Chạm để mở Checklist →');
   ftR.font = Font.boldSystemFont(9.5);
@@ -1940,21 +2040,83 @@ async function logoutInApp(sess) {
 }
 
 async function main() {
+  const qp = (typeof args !== 'undefined' && args.queryParameters && typeof args.queryParameters === 'object')
+    ? args.queryParameters
+    : {};
+  const actionParam = String(qp.action || '').trim().toLowerCase();
+
   const hasShortcutParam =
     typeof args !== 'undefined' &&
     args.shortcutParameter !== null &&
     args.shortcutParameter !== undefined &&
     String(args.shortcutParameter).trim() !== '';
   const isHeadlessShortcut =
-    Boolean(config.runsWithSiri) ||
-    (!config.runsInWidget && !config.runsInApp) ||
-    hasShortcutParam;
+    !actionParam && (
+      Boolean(config.runsWithSiri) ||
+      (!config.runsInWidget && !config.runsInApp) ||
+      hasShortcutParam
+    );
 
   const mode = String(
-    (isHeadlessShortcut ? args.shortcutParameter : args.widgetParameter) || (isHeadlessShortcut ? 'notify' : 'all')
+    (isHeadlessShortcut ? args.shortcutParameter : (qp.mode || args.widgetParameter)) ||
+    (isHeadlessShortcut ? 'notify' : 'all')
   ).trim().toLowerCase();
 
   let sess = loadSessionFromKeychain();
+
+  // --- ACTION: Chạm Widget để mở Web Checklist (lưu dấu mốc nhận diện lúc đóng Safari) ---
+  if (actionParam === 'open_web') {
+    recordWidgetLaunch();
+    if (typeof Safari !== 'undefined' && typeof Safari.open === 'function') {
+      Safari.open(`${CHECKLIST_WEB_URL}?from=widget`);
+    }
+    return;
+  }
+
+  // --- ACTION: Chạm góc ↻ trên Widget hoặc nút trong Web để làm mới ngay ---
+  if (actionParam === 'refresh') {
+    clearWidgetLaunch();
+    if (!sess) {
+      sess = await promptInteractiveLogin('');
+      if (!sess) return;
+    }
+    const refRes = await fetchAndDecryptWidgetData(sess);
+    if (!refRes.ok && (refRes.reason === 'expired' || refRes.reason === 'key_mismatch')) {
+      clearSessionAndEncryptedCache();
+      sess = await promptInteractiveLogin(refRes.message);
+      if (!sess) return;
+    }
+    const finalRes = refRes.ok ? refRes : await fetchAndDecryptWidgetData(sess);
+    if (!finalRes.ok) {
+      const errA = new Alert();
+      errA.title = 'Không thể làm mới Widget';
+      errA.message = finalRes.message;
+      errA.addAction('Đóng');
+      await errA.presentAlert();
+      return;
+    }
+    const freshWidget = buildWidgetForFamily('medium', finalRes.summary, mode, {
+      offline: finalRes.offline,
+      syncedAt: finalRes.syncedAt
+    });
+    Script.setWidget(freshWidget);
+    const okA = new Alert();
+    okA.title = '✅ Đã cập nhật dữ liệu mới nhất!';
+    okA.message =
+      `Còn ${finalRes.summary.pendingToday} mục chưa làm (${finalRes.summary.pct}%).\n` +
+      `Gym: ${finalRes.summary.gym.name} (${finalRes.summary.gym.doneEx}/${finalRes.summary.gym.totalEx} bài).\n\n` +
+      'Bạn có thể vuốt về Màn hình chính hoặc xem trước bên dưới.';
+    okA.addAction('📱 Xem Widget ngay');
+    okA.addAction('🌐 Mở lại Web Checklist');
+    okA.addCancelAction('Xong');
+    const c = await okA.presentAlert();
+    if (c === 0) await freshWidget.presentMedium();
+    else if (c === 1 && typeof Safari !== 'undefined') {
+      recordWidgetLaunch();
+      Safari.open(`${CHECKLIST_WEB_URL}?from=widget`);
+    }
+    return;
+  }
 
   // --- CASE A: RUNNING AS WIDGET (Home Screen / Lock Screen) ---
   if (config.runsInWidget) {
@@ -1987,6 +2149,34 @@ async function main() {
 
   // --- CASE B: RUNNING HEADLESS FROM APPLE SHORTCUTS (Run In App = OFF) ---
   if (isHeadlessShortcut) {
+    // Chế độ tự cập nhật sau khi đóng Safari: CHỈ trả "1" nếu vừa mở web từ Widget & có thay đổi trên D1
+    if (mode === 'needs_refresh') {
+      if (!sess) {
+        Script.setShortcutOutput('');
+        return;
+      }
+      const launch = readWidgetLaunch();
+      if (!launch || !launch.openedAt || (Date.now() - Number(launch.openedAt)) > WIDGET_LAUNCH_WINDOW_MS) {
+        Script.setShortcutOutput('');
+        return;
+      }
+      clearWidgetLaunch();
+      await sleepMs(1800);
+      const result = await fetchAndDecryptWidgetData(sess);
+      if (!result.ok) {
+        if (result.reason === 'expired' || result.reason === 'key_mismatch') {
+          clearSessionAndEncryptedCache();
+        }
+        Script.setShortcutOutput('');
+        return;
+      }
+      const changed =
+        result.checklistUpdatedAt !== Number(launch.checklistUpdatedAt || 0) ||
+        result.gymUpdatedAt !== Number(launch.gymUpdatedAt || 0);
+      Script.setShortcutOutput(changed ? '1' : '');
+      return;
+    }
+
     if (!sess) {
       Script.setShortcutOutput('🔒 Checklist Widget chưa đăng nhập. Hãy mở Scriptable để kết nối Vault.');
       return;
@@ -2069,7 +2259,8 @@ async function main() {
     preview.addAction('OK');
     await preview.presentAlert();
   } else if (choice === 5) {
-    Safari.open(CHECKLIST_WEB_URL);
+    recordWidgetLaunch();
+    Safari.open(`${CHECKLIST_WEB_URL}?from=widget`);
   } else if (choice === 6) {
     await logoutInApp(sess);
     const done = new Alert();
@@ -2106,6 +2297,10 @@ if (IS_SCRIPTABLE) {
   module.exports = {
     DEFAULT_API_URL,
     CHECKLIST_WEB_URL,
+    sleepMs,
+    getScriptRunUrl,
+    getWidgetOpenWebUrl,
+    getWidgetRefreshUrl,
     utf8Encode,
     utf8Decode,
     base64Decode,

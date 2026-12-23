@@ -50,11 +50,31 @@ Widget **chỉ hiển thị các mục CHƯA LÀM** (việc cá nhân hôm nay +
 | `gym` | Chỉ lịch tập Gym hôm nay & số hiệp còn lại *(rất hợp xếp chồng Smart Stack)* |
 | `overdue` | Chỉ các việc quá hạn chưa xử lý |
 
-> **Lưu ý iOS:** Khi bấm Widget Scriptable, iPhone sẽ nháy mở Scriptable ~0,2 giây rồi chuyển thẳng sang **Safari** tại trang Checklist. Widget tự làm mới theo lịch iOS (~15–30 phút/lần).
+> **Lưu ý iOS:** Khi bấm Widget Scriptable, iPhone sẽ nháy mở Scriptable ~0,2 giây rồi tự nhảy thẳng sang **Safari** tại trang Checklist (và ghi nhớ dấu mốc vừa mở từ Widget).
 
 ---
 
-## Phần 2: Cài Apple Shortcuts nhắc nhở tự động (trị bệnh hay quên)
+## Phần 2: Tự động cập nhật Widget ngay sau khi tick xong trên Web
+
+Bình thường Apple chỉ cho Widget tự làm mới ngầm mỗi **5–30 phút**. Để **vừa tick trên web xong đóng Safari ra là Widget tự mất ngay các việc đã làm** (mà **không bị nháy app** khi bạn lướt Safari đọc báo bình thường), làm 1 Tự động hóa nhỏ sau:
+
+1. Mở app **Phím tắt (Shortcuts)** → tab **Tự động hóa (Automation)** → bấm **`+`**.
+2. Chọn **Ứng dụng (`App`)** → chọn **`Safari`** → chỉ tick **`Được đóng` (`Is Closed`)** → chọn **`Chạy ngay lập tức` (`Run Immediately`)** → **Tiếp**.
+3. Chọn **Tự động hóa trống mới** → thêm đúng **3 tác vụ**:
+   - **Tác vụ 1:** **Scriptable → Chạy tập lệnh (`Run Script`)**
+     - Chọn **`ChecklistWidget`**
+     - Bấm mũi tên **`>`**: **TẮT (OFF)** mục **`Run In App`**, điền **`Parameter`**: **`needs_refresh`**
+     *(Tác vụ này chạy ngầm trong < 2ms nếu bạn không mới mở web từ Widget; chỉ trả `"1"` khi thật sự có việc vừa tick xong!)*
+   - **Tác vụ 2:** **Nếu (`If`)** → `Kết quả tập lệnh` **là** `1`.
+   - **Tác vụ 3** *(đặt vào giữa `Nếu / Kết thúc Nếu`)*:
+     - **Scriptable → `Refresh All Widgets`** (`Làm mới tất cả tiện ích`)
+     - **Trở về Màn hình chính (`Go to Home Screen`)**
+
+> **Mẹo dùng tay 1 chạm:** Khi mở web từ Widget, đầu trang Checklist cũng có sẵn thanh nhỏ với nút **`↻ Cập nhật Widget`** (và góc chữ `↻ giờ` trên Widget Vừa/Lớn cũng bấm làm mới ngay được).
+
+---
+
+## Phần 3: Cài Apple Shortcuts nhắc nhở tự động (trị bệnh hay quên)
 
 ### 🌟 Kiểu thông minh (Khuyên dùng — chỉ báo khi thật sự còn việc chưa làm!)
 1. Mở app **Phím tắt (Shortcuts)** trên iPhone → tab **Phím tắt** → bấm **`+`** tạo phím tắt mới, đặt tên **`Nhắc Checklist`**.
