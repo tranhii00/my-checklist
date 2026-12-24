@@ -643,6 +643,32 @@ function shortenExerciseTitle(name) {
     .trim();
 }
 
+// Mức tạ gần nhất TRƯỚC hôm nay của từng bài: { exerciseId: kg }
+function collectLastWeights(rawTasks, gymObj, today) {
+  const best = {};
+  const consider = (exId, rawKg, rawDate) => {
+    const kg = Number(rawKg);
+    const date = String(rawDate || '').slice(0, 10);
+    if (!exId || !(kg > 0) || !date || date >= today) return;
+    if (!best[exId] || date >= best[exId].date) best[exId] = { kg, date };
+  };
+  const logs = (gymObj && gymObj.dailyLogs) || {};
+  for (const date of Object.keys(logs)) {
+    const weights = (logs[date] && logs[date].weights) || {};
+    for (const exId of Object.keys(weights)) consider(exId, weights[exId], date);
+  }
+  for (const t of rawTasks) {
+    if (t && t.gymExerciseId) consider(t.gymExerciseId, t.gymWeightKg, t.date || t.dateKey);
+  }
+  return best;
+}
+
+// Dữ liệu cũ có chỗ ghi mã bài "push_a_1", có chỗ "ex_push_a_1"
+function exerciseIdVariants(exId) {
+  const id = String(exId || '');
+  return id.startsWith('ex_') ? [id, id.slice(3)] : [id, `ex_${id}`];
+}
+
 function computeDailySummary(checklistObj, gymObj, todayStr) {
   const today = todayStr || formatLocalIsoDate(new Date());
   const todayDateObj = parseLocalIsoDate(today);
@@ -723,6 +749,14 @@ function computeDailySummary(checklistObj, gymObj, todayStr) {
   let gymShortName = (groupObj && groupObj.shortName) || gymGroupName.replace(/^T\d\s*-\s*/i, '').trim();
   const isRestDay = REST_GROUP_IDS.has(targetGroupId);
 
+  const lastWeights = collectLastWeights(rawTasks, gymObj, today);
+  const weightInfo = (exId, todayKg) => {
+    const variants = exerciseIdVariants(exId);
+    const logged = Number(todayKg) || variants.map((id) => Number(dailyLog && dailyLog.weights && dailyLog.weights[id])).find((kg) => kg > 0) || 0;
+    const last = variants.map((id) => lastWeights[id]).filter(Boolean).sort((a, b) => b.date.localeCompare(a.date))[0];
+    return { todayKg: logged, lastKg: last ? last.kg : 0 };
+  };
+
   const pendingGym = [];
   let totalGymEx = 0;
   let doneGymEx = 0;
@@ -751,6 +785,7 @@ function computeDailySummary(checklistObj, gymObj, todayStr) {
             setsDone,
             setsTotal,
             reps: String(gt.gymReps || '').trim(),
+            ...weightInfo(gt.gymExerciseId, gt.gymWeightKg),
             isKey: Boolean(gt.gymIsKey),
             isGym: true
           });
@@ -779,6 +814,7 @@ function computeDailySummary(checklistObj, gymObj, todayStr) {
             setsDone,
             setsTotal,
             reps: String(ex.reps || '').trim(),
+            ...weightInfo(ex.id, 0),
             isKey: Boolean(ex.isKey),
             isGym: true
           });
@@ -813,7 +849,9 @@ function computeDailySummary(checklistObj, gymObj, todayStr) {
       totalEx: totalGymEx,
       doneSets: doneGymSets,
       totalSets: totalGymSets,
-      remainingSets: Math.max(0, totalGymSets - doneGymSets)
+      remainingSets: Math.max(0, totalGymSets - doneGymSets),
+      // Bài đang tập dở, nếu không có thì bài đầu tiên chưa tập
+      next: pendingGym.find((e) => e.setsDone > 0) || pendingGym[0] || null
     },
     totalToday,
     doneToday,
@@ -821,6 +859,16 @@ function computeDailySummary(checklistObj, gymObj, todayStr) {
     pct,
     allDoneToday: pendingToday === 0
   };
+}
+
+// "Hiệp 2/3 · 8-10 lần · tạ cũ 40 kg"
+function nextExerciseDetail(ex, short) {
+  const parts = [];
+  if (ex.setsTotal > 0) parts.push(`Hiệp ${Math.min(ex.setsDone + 1, ex.setsTotal)}/${ex.setsTotal}`);
+  if (!short && ex.reps) parts.push(/\d$/.test(ex.reps) ? `${ex.reps} lần` : ex.reps);
+  if (ex.todayKg > 0) parts.push(`${ex.todayKg} kg`);
+  else if (ex.lastKg > 0) parts.push(short ? `cũ ${ex.lastKg} kg` : `tạ cũ ${ex.lastKg} kg`);
+  return parts.join(' · ');
 }
 
 function formatShortcutReminder(summary, mode) {
@@ -1552,7 +1600,8 @@ function addTaskRow(parent, item, options = {}) {
     let badgeText = '';
     let badgeColor = THEME.textMuted;
     if (item.isGym && item.setsTotal > 0) {
-      badgeText = `${item.setsDone}/${item.setsTotal}h`;
+      const kg = item.todayKg || item.lastKg || 0;
+      badgeText = `${item.setsDone}/${item.setsTotal}h${options.showKg && kg > 0 ? ` · ${kg}kg` : ''}`;
       badgeColor = item.setsDone > 0 ? THEME.emeraldSoft : THEME.cyan;
     } else if (item.time) {
       badgeText = item.time;
@@ -1574,6 +1623,31 @@ function addTaskRow(parent, item, options = {}) {
     }
   }
   return row;
+}
+
+// Khung "Bài kế tiếp" cho widget ở chế độ gym
+function addNextExerciseCard(parent, ex, options = {}) {
+  const box = parent.addStack();
+  box.layoutVertically();
+  box.backgroundColor = new Color(THEME.cyan, THEME.badgeOpacity || 0.16);
+  box.cornerRadius = 10;
+  box.setPadding(5, 9, 5, 9);
+  const row = box.addStack();
+  const name = row.addText(ex.title);
+  name.font = Font.boldSystemFont(options.fontSize || 12);
+  name.textColor = new Color(THEME.text);
+  name.lineLimit = 1;
+  name.minimumScaleFactor = 0.8;
+  row.addSpacer();
+  const detail = nextExerciseDetail(ex, options.short);
+  if (detail) {
+    box.addSpacer(2);
+    const line = box.addText(detail);
+    line.font = Font.semiboldSystemFont((options.fontSize || 12) - 2);
+    line.textColor = new Color(THEME.cyan);
+    line.lineLimit = 1;
+    line.minimumScaleFactor = 0.8;
+  }
 }
 
 function normalizeWidgetMode(raw, fallback = 'all') {
@@ -1613,7 +1687,7 @@ function buildAccessoryInline(summary, mode) {
   let line = '';
   if (m === 'gym') {
     line = summary.gym.pending.length > 0
-      ? `💪 ${summary.gym.shortName}: ${summary.gym.pending.length} bài (${summary.gym.remainingSets}h)`
+      ? `💪 ${summary.gym.next.title}${summary.gym.next.todayKg || summary.gym.next.lastKg ? ` · ${summary.gym.next.todayKg || summary.gym.next.lastKg}kg` : ''}`
       : `✓ Xong Gym ${summary.gym.shortName}`;
   } else if (m === 'overdue') {
     line = summary.overdueCount > 0 ? `⚠ ${summary.overdueCount} việc quá hạn` : '✓ Không có việc trễ';
@@ -1691,6 +1765,18 @@ function buildAccessoryRectangular(summary, mode) {
     ok.font = Font.systemFont(10.5);
     ok.textOpacity = 0.85;
     ok.lineLimit = 2;
+    return w;
+  }
+
+  if (m === 'gym') {
+    const nameTxt = w.addText(summary.gym.next.title);
+    nameTxt.font = Font.semiboldSystemFont(12);
+    nameTxt.lineLimit = 1;
+    nameTxt.minimumScaleFactor = 0.8;
+    const detailTxt = w.addText(nextExerciseDetail(summary.gym.next, false));
+    detailTxt.font = Font.mediumSystemFont(10.5);
+    detailTxt.lineLimit = 1;
+    detailTxt.minimumScaleFactor = 0.75;
     return w;
   }
 
@@ -1805,12 +1891,17 @@ function buildSmallWidget(summary, mode, meta) {
     ok2.lineLimit = 2;
     w.addSpacer();
   } else {
-    const maxRows = 3;
+    let rows = items.slice(0, 3);
+    if (m === 'gym') {
+      addNextExerciseCard(w, summary.gym.next, { fontSize: 11.5, short: true });
+      w.addSpacer(5);
+      rows = items.filter((ex) => ex.id !== summary.gym.next.id).slice(0, 1);
+    }
     const listBox = w.addStack();
     listBox.layoutVertically();
     listBox.spacing = 5.5;
-    for (let i = 0; i < Math.min(maxRows, items.length); i++) {
-      addTaskRow(listBox, items[i], { fontSize: 11.2, showBadge: m === 'gym' });
+    for (const item of rows) {
+      addTaskRow(listBox, item, { fontSize: 11.2, showBadge: m === 'gym' });
     }
     w.addSpacer();
   }
@@ -1818,8 +1909,9 @@ function buildSmallWidget(summary, mode, meta) {
   // Minimal clean footer (ZERO overdue clutter!)
   const foot = w.addStack();
   foot.centerAlignContent();
-  const leftFoot = items.length > 3
-    ? `+${items.length - 3} mục nữa`
+  const shownRows = m === 'gym' ? 2 : 3;
+  const leftFoot = items.length > shownRows
+    ? `+${items.length - shownRows} ${m === 'gym' ? 'bài' : 'mục'} nữa`
     : (m === 'gym' && summary.gym.totalSets > 0 ? `${summary.gym.doneSets}/${summary.gym.totalSets} hiệp` : `${doneVal}/${totalVal} xong`);
   const fL = foot.addText(leftFoot);
   fL.font = Font.semiboldSystemFont(9);
@@ -1945,18 +2037,25 @@ function buildMediumWidget(summary, mode, meta) {
     ok2.textColor = new Color(THEME.textMuted);
     w.addSpacer();
   } else {
-    const maxRows = 4;
-    const listCard = w.addStack();
-    listCard.layoutVertically();
-    listCard.backgroundColor = new Color(THEME.card, THEME.cardOpacity || 0.72);
-    listCard.cornerRadius = 11;
-    listCard.borderColor = new Color(THEME.cardBorder);
-    listCard.borderWidth = 0.8;
-    listCard.setPadding(7, 10, 7, 10);
-    listCard.spacing = 4.5;
-
-    for (let i = 0; i < Math.min(maxRows, items.length); i++) {
-      addTaskRow(listCard, items[i], { fontSize: 11.4, showBadge: true });
+    let rows = items.slice(0, 4);
+    if (m === 'gym') {
+      addNextExerciseCard(w, summary.gym.next, { fontSize: 12.5 });
+      w.addSpacer(5);
+      rows = items.filter((ex) => ex.id !== summary.gym.next.id).slice(0, 2);
+    }
+    if (rows.length > 0) {
+      const listCard = w.addStack();
+      const padY = m === 'gym' ? 4 : 7;
+      listCard.layoutVertically();
+      listCard.backgroundColor = new Color(THEME.card, THEME.cardOpacity || 0.72);
+      listCard.cornerRadius = 11;
+      listCard.borderColor = new Color(THEME.cardBorder);
+      listCard.borderWidth = 0.8;
+      listCard.setPadding(padY, 10, padY, 10);
+      listCard.spacing = 4.5;
+      for (const item of rows) {
+        addTaskRow(listCard, item, { fontSize: 11.4, showBadge: true, showKg: true });
+      }
     }
     w.addSpacer();
   }
@@ -1964,8 +2063,9 @@ function buildMediumWidget(summary, mode, meta) {
   // Ultra-clean 1-line footer
   const foot = w.addStack();
   foot.centerAlignContent();
-  const moreTxt = items.length > 4
-    ? `+${items.length - 4} mục nữa hôm nay`
+  const shownRows = m === 'gym' ? 3 : 4;
+  const moreTxt = items.length > shownRows
+    ? `+${items.length - shownRows} ${m === 'gym' ? 'bài' : 'mục'} nữa hôm nay`
     : (countVal === 0 ? '100% hoàn thành' : `${doneVal}/${totalVal} đã hoàn thành`);
   const fL = foot.addText(moreTxt);
   fL.font = Font.semiboldSystemFont(9);
@@ -2055,8 +2155,10 @@ function buildLargeWidget(summary, mode, meta) {
       ok.font = Font.semiboldSystemFont(12.5);
       ok.textColor = new Color(THEME.emeraldSoft);
     } else {
-      for (const ex of summary.gym.pending.slice(0, 9)) {
-        addTaskRow(w, ex, { fontSize: 12, showBadge: true });
+      addNextExerciseCard(w, summary.gym.next, { fontSize: 13.5 });
+      w.addSpacer(8);
+      for (const ex of summary.gym.pending.filter((e) => e.id !== summary.gym.next.id).slice(0, 7)) {
+        addTaskRow(w, ex, { fontSize: 12, showBadge: true, showKg: true });
         w.addSpacer(6);
       }
     }
@@ -2141,7 +2243,7 @@ function buildLargeWidget(summary, mode, meta) {
     } else {
       const maxGym = taskRows.length <= 2 ? 6 : 5;
       for (let i = 0; i < Math.min(maxGym, summary.gym.pending.length); i++) {
-        addTaskRow(card2, summary.gym.pending[i], { fontSize: 11.2, showBadge: true });
+        addTaskRow(card2, summary.gym.pending[i], { fontSize: 11.2, showBadge: true, showKg: true });
         if (i < Math.min(maxGym, summary.gym.pending.length) - 1) card2.addSpacer(4);
       }
       if (summary.gym.pending.length > maxGym) {

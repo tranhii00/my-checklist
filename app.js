@@ -300,6 +300,10 @@ function hideVaultLockScreen() {
 }
 
 function clearInMemorySensitiveState() {
+  stopRestTimer();
+  closeGymSwapModal();
+  const toastBox = document.getElementById('toastContainer');
+  if (toastBox) toastBox.innerHTML = '';
   appData = { version: 1, updatedAt: 0, tasks: [], deletedIds: [] };
   if (typeof lockSheetVaultNow === 'function') {
     lockSheetVaultNow(true);
@@ -431,7 +435,7 @@ function loadLocalData() {
   const localRaw = localStorage.getItem(STORAGE_KEY_DATA);
   if (localRaw) {
     try {
-      appData = JSON.parse(localRaw);
+      appData = window.TaskTools.expandData(JSON.parse(localRaw));
       if (!Array.isArray(appData.deletedIds)) {
         appData.deletedIds = [];
       }
@@ -820,7 +824,17 @@ async function pushCloudSheetsData(isManual = false, options = {}) {
 
 function saveLocalData() {
   appData.updatedAt = Date.now();
-  localStorage.setItem(STORAGE_KEY_DATA, JSON.stringify(appData));
+  localStorage.setItem(STORAGE_KEY_DATA, JSON.stringify(window.TaskTools.compactData(appData, getTodayDateStr())));
+}
+
+// Máy chủ nhận tối đa 2 MB mỗi lần lưu; báo sớm khi dữ liệu đã mã hóa gần chạm mức đó
+const CLOUD_WARN_BYTES = 1.6 * 1024 * 1024;
+let cloudSizeWarnedOn = '';
+function warnIfCloudNearlyFull(filesPayload) {
+  const encryptedBytes = JSON.stringify(filesPayload).length * 4 / 3;
+  if (encryptedBytes < CLOUD_WARN_BYTES || cloudSizeWarnedOn === getTodayDateStr()) return;
+  cloudSizeWarnedOn = getTodayDateStr();
+  showToast(`Dữ liệu đã dùng ${(encryptedBytes / 1048576).toFixed(1)}/2 MB. Hãy xóa bớt việc cũ để còn lưu được.`, 'error');
 }
 
 // ==========================================
@@ -1076,7 +1090,7 @@ async function fetchCloudData(isManual = false) {
     }
 
     let triggeredFullPush = false;
-    const remoteData = vaultRes.checklistData;
+    const remoteData = window.TaskTools.expandData(vaultRes.checklistData);
     if (remoteData && typeof remoteData === 'object') {
       const localDeleted = new Set(Array.isArray(appData.deletedIds) ? appData.deletedIds : []);
       const remoteDeleted = new Set(Array.isArray(remoteData.deletedIds) ? remoteData.deletedIds : []);
@@ -1185,7 +1199,7 @@ async function pushCloudData(isManual = false, options = {}) {
     isSyncing = true;
 
     const filesPayload = {
-      'checklist_data.json': appData
+      'checklist_data.json': window.TaskTools.compactData(appData, getTodayDateStr())
     };
     const sheetsDirty = localStorage.getItem(STORAGE_KEY_SHEETS_DIRTY) === '1';
     if (isManual || sheetsDirty) {
@@ -1200,6 +1214,7 @@ async function pushCloudData(isManual = false, options = {}) {
       filesPayload['gym_data.json'] = gymData;
     }
 
+    warnIfCloudNearlyFull(filesPayload);
     await window.VaultClient.putEncryptedFiles(filesPayload, {
       keepalive: Boolean(options && options.keepalive)
     });
@@ -1243,7 +1258,25 @@ function triggerCloudSync() {
 // ==========================================
 // 5. TASK OPERATIONS
 // ==========================================
-function addTask(title, dateStr, timeStr = '', noteStr = '') {
+function setTaskRepeat(task, repeat) {
+  const value = window.TaskTools.REPEAT_LABELS[repeat] ? repeat : 'none';
+  if (value === 'none') {
+    task.repeat = 'none';
+    delete task.repeatDay;
+    return;
+  }
+  task.repeat = value;
+  task.repeatDay = window.TaskTools.repeatAnchor(getTaskDate(task), value);
+}
+
+// Việc lặp lại vừa xong (hoặc bị bỏ qua): thêm lần kế tiếp. Trả về việc mới, hoặc null
+function addNextOccurrence(task) {
+  const next = window.TaskTools.nextOccurrence(task, appData.tasks, appData.deletedIds, getTodayDateStr(), Date.now());
+  if (next) appData.tasks.unshift(next);
+  return next;
+}
+
+function addTask(title, dateStr, timeStr = '', noteStr = '', repeat = 'none') {
   if (!title || !title.trim()) return;
 
   const now = Date.now();
@@ -1260,6 +1293,7 @@ function addTask(title, dateStr, timeStr = '', noteStr = '') {
     createdAt: now,
     updatedAt: now
   };
+  setTaskRepeat(newTask, repeat);
 
   appData.tasks.unshift(newTask);
   appData.updatedAt = now;
@@ -1293,6 +1327,12 @@ function toggleExerciseSet(taskId, setIdx) {
   mirrorTaskStateToGymData(task);
   saveLocalData();
   renderApp();
+
+  if (checks[setIdx] && !allDone) {
+    startRestTimer(task, checks.findIndex(v => !v) + 1);
+  } else if (restTimer && restTimer.taskId === task.id) {
+    stopRestTimer();
+  }
 
   if (allDone && !wasCompleted) {
     playTaskCompleteSound();
@@ -1360,15 +1400,18 @@ function toggleTaskComplete(taskId) {
 
   // Mirror habit or exercise completion immediately into Gym Database
   mirrorTaskStateToGymData(task);
+  const nextTask = task.completed ? addNextOccurrence(task) : null;
 
   saveLocalData();
   renderApp();
 
   if (task.completed) {
     playTaskCompleteSound();
-    showToast(`✓ Đã hoàn thành: ${task.title.substring(0, 30)}...`, 'success');
+    showToast(nextTask
+      ? `✓ Xong! Lần tới: ${getRelativeDateLabel(getTaskDate(nextTask))} (${formatShortVNDate(getTaskDate(nextTask))})`
+      : `✓ Đã hoàn thành: ${shortTitle(task.title, 30)}`, 'success');
   } else {
-    showToast(`Đã mở lại công việc: ${task.title.substring(0, 30)}...`, 'info');
+    showToast(`Đã mở lại công việc: ${shortTitle(task.title, 30)}`, 'info');
   }
 
   triggerCloudSync();
@@ -1588,6 +1631,7 @@ function markAllOverdueCompleted() {
     task.completed = true;
     task.completedAt = now;
     task.updatedAt = now;
+    addNextOccurrence(task);
   });
   appData.updatedAt = now;
   overduePanelExpanded = false;
@@ -1604,19 +1648,16 @@ function deleteAllOverdueTasks() {
     showToast('Không có việc quá hạn nào!', 'info');
     return;
   }
-  const idSet = new Set(overdueTasks.map(t => t.id));
-  if (!Array.isArray(appData.deletedIds)) appData.deletedIds = [];
-  idSet.forEach(id => {
-    if (!appData.deletedIds.includes(id)) appData.deletedIds.push(id);
-  });
-  appData.tasks = (appData.tasks || []).filter(t => !idSet.has(t.id));
-  appData.updatedAt = Date.now();
+  // Việc lặp lại chỉ bỏ lần quá hạn này, chuỗi vẫn chạy tiếp
+  const added = overdueTasks.map(addNextOccurrence).filter(Boolean);
+  const undo = removeTasks(overdueTasks);
   overduePanelExpanded = false;
   overdueConfirmDeleteAllUntil = 0;
-  showToast(`🗑 Đã xóa gọn ${idSet.size} việc quá hạn!`, 'info');
-  saveLocalData();
-  renderApp();
   triggerCloudSync();
+  showUndoToast(`Đã xóa ${overdueTasks.length} việc quá hạn`, () => {
+    removeTasks(added);
+    undo();
+  });
 }
 
 function cleanupPastUnfinishedGymTasks() {
@@ -1626,17 +1667,9 @@ function cleanupPastUnfinishedGymTasks() {
     showToast('Không còn bài Gym cũ chưa tick!', 'info');
     return;
   }
-  const idSet = new Set(oldGym.map(t => t.id));
-  if (!Array.isArray(appData.deletedIds)) appData.deletedIds = [];
-  idSet.forEach(id => {
-    if (!appData.deletedIds.includes(id)) appData.deletedIds.push(id);
-  });
-  appData.tasks = (appData.tasks || []).filter(t => !idSet.has(t.id));
-  appData.updatedAt = Date.now();
-  showToast(`🧹 Đã dọn ${idSet.size} bài Gym cũ chưa tick!`, 'success');
-  saveLocalData();
-  renderApp();
+  const undo = removeTasks(oldGym);
   triggerCloudSync();
+  showUndoToast(`Đã dọn ${oldGym.length} bài Gym cũ chưa tick`, undo);
 }
 
 function dismissOverdueBannerToday() {
@@ -1646,36 +1679,80 @@ function dismissOverdueBannerToday() {
   showToast('Đã ẩn thanh quá hạn trong hôm nay (vẫn xem được trong Toàn bộ).', 'info');
 }
 
-function deleteTask(taskId) {
-  const index = appData.tasks.findIndex(t => t.id === taskId);
-  if (index === -1) return;
-
-  const deletedTask = appData.tasks.splice(index, 1)[0];
-  if (!Array.isArray(appData.deletedIds)) {
-    appData.deletedIds = [];
-  }
-  if (!appData.deletedIds.includes(taskId)) {
-    appData.deletedIds.push(taskId);
-  }
-  const now = Date.now();
-  appData.updatedAt = now;
-  saveLocalData();
-  renderApp();
-  triggerCloudSync();
-  showToast(`Đã xóa: ${deletedTask.title.substring(0, 25)}...`, 'info');
+function shortTitle(title, max) {
+  const text = String(title || '');
+  return text.length > max ? `${text.slice(0, max).trimEnd()}…` : text;
 }
 
-function updateTask(taskId, newTitle, newDate, newTime, newNote) {
+/**
+ * Gỡ việc khỏi danh sách và ghi vào deletedIds. Trả về hàm khôi phục.
+ * Id đã nằm trong deletedIds thì máy khác sẽ xóa theo, nên việc khôi phục phải mang id mới.
+ */
+function removeTasks(list) {
+  const ids = new Set(list.map(t => t.id));
+  const kept = [];
+  const removed = [];
+  (appData.tasks || []).forEach((task, index) => {
+    if (ids.has(task.id)) removed.push({ task, index });
+    else kept.push(task);
+  });
+  appData.tasks = kept;
+  appData.deletedIds = [...new Set([...(appData.deletedIds || []), ...ids])];
+  appData.updatedAt = Date.now();
+  if (restTimer && ids.has(restTimer.taskId)) stopRestTimer();
+
+  return () => {
+    const now = Date.now();
+    removed.forEach(({ task, index }, i) => {
+      const restored = { ...task, id: `${String(task.id).replace(/_u[a-z0-9]{8,}$/, '')}_u${(now + i).toString(36)}`, updatedAt: now };
+      if (window.TaskTools.repeatOf(task)) restored.repeatId = task.repeatId || task.id;
+      appData.tasks.splice(Math.min(index, appData.tasks.length), 0, restored);
+    });
+    appData.updatedAt = now;
+  };
+}
+
+function showUndoToast(message, undo) {
+  showToast(message, 'info', {
+    label: 'Hoàn tác',
+    onClick: () => {
+      undo();
+      triggerCloudSync();
+      showToast('Đã khôi phục!', 'success');
+    }
+  });
+}
+
+function deleteTask(taskId) {
   const task = appData.tasks.find(t => t.id === taskId);
   if (!task) return;
+  const undo = removeTasks([task]);
+  triggerCloudSync();
+  const stopsRepeat = window.TaskTools.repeatOf(task) && !task.completed;
+  showUndoToast(`${stopsRepeat ? 'Đã xóa và dừng lặp' : 'Đã xóa'}: ${shortTitle(task.title, 25)}`, undo);
+}
+
+function updateTask(taskId, newTitle, newDate, newTime, newNote, newRepeat) {
+  const task = appData.tasks.find(t => t.id === taskId);
+  if (!task) return false;
+  if (!newTitle.trim()) {
+    showToast('Tên công việc không được để trống.', 'error');
+    return false;
+  }
 
   const now = Date.now();
+  const repeatChanged = newRepeat !== undefined && newRepeat !== (window.TaskTools.repeatOf(task) || 'none');
+  const dateChanged = newDate !== getTaskDate(task);
   task.title = newTitle.trim();
   task.date = newDate;
   task.dateKey = newDate;
   task.time = newTime;
   task.dueTime = newTime;
   task.note = newNote;
+  if (!task.gymType && (repeatChanged || dateChanged)) {
+    delete task.recurring;
+    setTaskRepeat(task, newRepeat ?? window.TaskTools.repeatOf(task));
+  }
   task.updatedAt = now;
   appData.updatedAt = now;
 
@@ -1683,6 +1760,238 @@ function updateTask(taskId, newTitle, newDate, newTime, newNote) {
   renderApp();
   triggerCloudSync();
   showToast('Đã lưu thay đổi công việc!', 'success');
+  return true;
+}
+
+// ==========================================
+// 5.1 MÁY BẬN: ĐỔI BÀI NGAY TRÊN THẺ
+// ==========================================
+function swapExercise(taskId, altName) {
+  const task = appData.tasks.find(t => t.id === taskId);
+  if (!task || task.completed) return;
+  const original = task.gymSwapFrom || {
+    id: task.gymExerciseId, title: task.title, machine: task.gymMachine || '', note: task.note || '', isKey: Boolean(task.gymIsKey)
+  };
+  const log = ensureGymDailyLog(getTaskDate(task));
+  // Hiệp đã tick đi theo thẻ, nên bài vừa rời khỏi không giữ lại hiệp nào
+  if (log && log.setProgress) delete log.setProgress[task.gymExerciseId];
+
+  if (altName) {
+    task.gymSwapFrom = original;
+    task.title = altName;
+    task.gymExerciseId = window.TaskTools.altExerciseId(altName);
+    task.gymMachine = '';
+    task.gymIsKey = false;
+    task.note = `Thay cho: ${original.title}`;
+  } else {
+    delete task.gymSwapFrom;
+    task.title = original.title;
+    task.gymExerciseId = original.id;
+    task.gymMachine = original.machine;
+    task.gymIsKey = original.isKey;
+    task.note = original.note;
+  }
+  // Tạ của từng bài tính riêng: lấy số đã ghi hôm nay của đúng bài này, chưa có thì để trống
+  task.gymWeightKg = window.GymPlan.parsePositiveWeight(log?.weights?.[task.gymExerciseId]);
+  task.updatedAt = Date.now();
+  mirrorTaskStateToGymData(task);
+  if (restTimer && restTimer.taskId === task.id) renderRestBar();
+  triggerCloudSync();
+  showToast(altName ? `Đã đổi sang: ${shortTitle(altName, 34)}` : `Đã về bài gốc: ${shortTitle(original.title, 30)}`, 'success');
+}
+
+function moveExerciseToEnd(taskId) {
+  const task = appData.tasks.find(t => t.id === taskId);
+  if (!task) return;
+  const dateStr = getTaskDate(task);
+  const list = getSortedPendingDayExercises(dateStr).filter(t => t.id !== taskId);
+  if (list.length === 0) return;
+  applyReorderedDayExercises([...list, task], dateStr);
+  showToast(`Để cuối buổi: ${shortTitle(task.title, 30)}`, 'info');
+}
+
+let gymSwapOpener = null;
+
+function openGymSwapModal(taskId) {
+  const task = appData.tasks.find(t => t.id === taskId);
+  if (!task) return;
+  gymSwapOpener = taskId;
+  const original = task.gymSwapFrom;
+  document.getElementById('gymSwapTitle').textContent = task.title;
+  const list = document.getElementById('gymSwapList');
+  list.innerHTML = '';
+
+  const addRow = (name, machine, exerciseId, hint, onPick) => {
+    const row = document.createElement('div');
+    row.className = 'flex items-center gap-2.5';
+    row.innerHTML = gymThumbHtml(name, machine) || '<span class="gym-thumb gym-thumb-empty" aria-hidden="true"><i data-lucide="dumbbell" class="w-5 h-5"></i></span>';
+    const pick = document.createElement('button');
+    pick.type = 'button';
+    pick.className = 'gym-swap-pick flex-1 min-w-0 min-h-[56px] px-3 py-2 rounded-xl text-left bg-slate-950 hover:bg-slate-800 border border-white/10 hover:border-emerald-500/50 transition-colors';
+    const weight = window.GymPlan.getLatestExerciseWeight(gymData, appData.tasks, exerciseId, getTaskDate(task));
+    const sub = [hint, weight !== null ? `Lần trước: ${weight} kg` : ''].filter(Boolean).join(' · ');
+    pick.innerHTML = `<span class="block text-sm font-semibold text-white break-words">${escapeHtml(name)}</span>${sub ? `<span class="block text-xs text-slate-400 mt-0.5">${escapeHtml(sub)}</span>` : ''}`;
+    pick.onclick = () => { closeGymSwapModal(); onPick(); };
+    row.appendChild(pick);
+    list.appendChild(row);
+  };
+
+  if (original) addRow(original.title, original.machine, original.id, 'Bài gốc', () => swapExercise(taskId, null));
+  window.TaskTools.altOptions(task.gymAlt)
+    .filter(name => name !== task.title)
+    .forEach(name => addRow(name, '', window.TaskTools.altExerciseId(name), '', () => swapExercise(taskId, name)));
+
+  document.getElementById('gymSwapEmpty').classList.toggle('hidden', list.children.length > 0);
+  const btnLater = document.getElementById('btnGymSwapLater');
+  const others = getSortedPendingDayExercises(getTaskDate(task));
+  btnLater.classList.toggle('hidden', others.length < 2 || others[others.length - 1].id === taskId);
+  btnLater.onclick = () => { closeGymSwapModal(); moveExerciseToEnd(taskId); };
+
+  const modal = document.getElementById('modalGymSwap');
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+  modal.firstElementChild.scrollTop = 0;
+  refreshIcons();
+  document.getElementById('btnCloseGymSwap').focus({ preventScroll: true });
+}
+
+function closeGymSwapModal() {
+  const modal = document.getElementById('modalGymSwap');
+  if (!modal || modal.classList.contains('hidden')) return;
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+  const opener = document.querySelector(`[data-gym-swap="${CSS.escape(String(gymSwapOpener))}"]`);
+  if (opener) opener.focus({ preventScroll: true });
+  gymSwapOpener = null;
+}
+
+// ==========================================
+// 5.2 ĐỒNG HỒ NGHỈ GIỮA HIỆP
+// ==========================================
+const STORAGE_KEY_REST_TIMER = 'pcl_rest_timer_v1';   // { taskId, setNo, endAt, total }
+const STORAGE_KEY_REST_OFF = 'pcl_rest_timer_off_v1';
+const REST_DONE_SHOW_MS = 30000;
+let restTimer = null;
+let restTicker = null;
+let restAudio = null;
+let restWakeLock = null;
+
+const isRestTimerOn = () => localStorage.getItem(STORAGE_KEY_REST_OFF) !== '1';
+
+function startRestTimer(task, setNo) {
+  const total = window.TaskTools.restSeconds(task.gymRest);
+  if (!isRestTimerOn() || !total || getTaskDate(task) !== getTodayDateStr()) return;
+  restTimer = { taskId: task.id, setNo, total, endAt: Date.now() + total * 1000, rung: false };
+  // iPhone chỉ cho phát tiếng nếu bộ âm thanh được mở ngay trong lúc chạm
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx && !restAudio) restAudio = new AudioCtx();
+    if (restAudio && restAudio.state !== 'running') restAudio.resume();
+  } catch (_) {}
+  keepScreenOnWhileResting();
+  runRestTicker();
+}
+
+function runRestTicker() {
+  saveRestTimer();
+  if (restTicker) clearInterval(restTicker);
+  restTicker = setInterval(renderRestBar, 250);
+  renderRestBar();
+}
+
+function saveRestTimer() {
+  try { localStorage.setItem(STORAGE_KEY_REST_TIMER, JSON.stringify(restTimer)); } catch (_) {}
+}
+
+// Mở lại app giữa lúc nghỉ thì đồng hồ chạy tiếp đúng giờ
+function resumeRestTimer() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY_REST_TIMER) || 'null');
+    if (saved && Number(saved.endAt) + REST_DONE_SHOW_MS > Date.now() && appData.tasks.some(t => t.id === saved.taskId)) {
+      restTimer = saved;
+      runRestTicker();
+      return;
+    }
+  } catch (_) {}
+  stopRestTimer();
+}
+
+function stopRestTimer() {
+  restTimer = null;
+  if (restTicker) clearInterval(restTicker);
+  restTicker = null;
+  localStorage.removeItem(STORAGE_KEY_REST_TIMER);
+  if (restWakeLock) restWakeLock.release().catch(() => {});
+  restWakeLock = null;
+  document.getElementById('restBar')?.classList.add('hidden');
+  document.body.classList.remove('rest-open');
+}
+
+function addRestSeconds(seconds) {
+  if (!restTimer) return;
+  const left = Math.max(0, restTimer.endAt - Date.now());
+  restTimer.endAt = Date.now() + left + seconds * 1000;
+  restTimer.total = Math.max(restTimer.total, Math.ceil((left + seconds * 1000) / 1000));
+  restTimer.rung = false;
+  keepScreenOnWhileResting();
+  runRestTicker();
+}
+
+async function keepScreenOnWhileResting() {
+  if (restWakeLock || !navigator.wakeLock || document.visibilityState !== 'visible') return;
+  try {
+    const lock = await navigator.wakeLock.request('screen');
+    if (!restTimer) { lock.release().catch(() => {}); return; }
+    restWakeLock = lock;
+    lock.addEventListener('release', () => { if (restWakeLock === lock) restWakeLock = null; });
+  } catch (_) {}
+}
+
+function ringRestDone() {
+  try { navigator.vibrate?.([250, 120, 250]); } catch (_) {}
+  try {
+    if (!restAudio || restAudio.state !== 'running') return;
+    [0, 0.28, 0.56].forEach((delay) => {
+      const at = restAudio.currentTime + delay;
+      const osc = restAudio.createOscillator();
+      const gain = restAudio.createGain();
+      osc.frequency.value = 880;
+      gain.gain.setValueAtTime(0.001, at);
+      gain.gain.exponentialRampToValueAtTime(0.35, at + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, at + 0.2);
+      osc.connect(gain).connect(restAudio.destination);
+      osc.start(at);
+      osc.stop(at + 0.22);
+    });
+  } catch (_) {}
+}
+
+function renderRestBar() {
+  const bar = document.getElementById('restBar');
+  if (!bar || !restTimer) return;
+  const task = appData.tasks.find(t => t.id === restTimer.taskId);
+  const msLeft = restTimer.endAt - Date.now();
+  if (!task || msLeft < -REST_DONE_SHOW_MS) { stopRestTimer(); return; }
+
+  const done = msLeft <= 0;
+  const secs = Math.max(0, Math.ceil(msLeft / 1000));
+  if (done && !restTimer.rung) {
+    restTimer.rung = true;
+    saveRestTimer();
+    // Quay lại app khi đã hết giờ từ lâu thì chỉ hiện chữ, không kêu
+    if (msLeft > -3000) ringRestDone();
+    if (restWakeLock) restWakeLock.release().catch(() => {});
+    document.getElementById('restStatus').textContent = `Hết giờ nghỉ, vào hiệp ${restTimer.setNo}`;
+  } else if (!done) {
+    document.getElementById('restStatus').textContent = '';
+  }
+  bar.classList.remove('hidden');
+  bar.classList.toggle('is-done', done);
+  document.body.classList.add('rest-open');
+  document.getElementById('restTime').textContent = done ? 'Vào!' : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+  document.getElementById('restLabel').textContent = done ? `Hết giờ, vào hiệp ${restTimer.setNo}` : `Nghỉ · sắp tới hiệp ${restTimer.setNo}`;
+  document.getElementById('restExercise').textContent = task.title;
+  document.getElementById('restFill').style.transform = `scaleX(${done ? 1 : Math.min(1, Math.max(0, msLeft / (restTimer.total * 1000)))})`;
 }
 
 // ==========================================
@@ -2161,6 +2470,76 @@ function renderTasksForSelectedDate() {
   completedContainer.classList.toggle('hidden', !showCompletedList);
 }
 
+// "Máy: Máy ép ngực" -> "Máy ép ngực"
+function gymMachineLabel(machine) {
+  const text = String(machine || '').trim();
+  return !text || /^máy\s/i.test(text) ? text : `Máy: ${text}`;
+}
+
+// Nút ảnh nhỏ của bài tập (rỗng nếu chưa có ảnh đúng cho bài đó)
+function gymThumbHtml(name, machine) {
+  const match = window.GymImages ? window.GymImages.find(name, machine) : null;
+  if (!match) return '';
+  const nameEsc = escapeHtml(name);
+  return `<button type="button" class="gym-thumb" data-gym-img="${nameEsc}" data-gym-img-machine="${escapeHtml(machine || '')}" aria-label="Xem ảnh hướng dẫn: ${nameEsc}" title="Xem ảnh hướng dẫn"><img src="${window.GymImages.details(match.key).thumb}" alt="" width="56" height="56" loading="lazy" decoding="async" draggable="false"></button>`;
+}
+
+let gymImageOpener = null;
+
+function openGymImageModal(name, machine, opener) {
+  const match = window.GymImages ? window.GymImages.find(name, machine) : null;
+  if (!match) return;
+  const info = window.GymImages.details(match.key);
+  document.getElementById('gymImageTitle').textContent = name;
+  const machineEl = document.getElementById('gymImageMachine');
+  machineEl.textContent = gymMachineLabel(machine);
+  machineEl.classList.toggle('hidden', !machine);
+  document.getElementById('gymImageStart').src = info.start;
+  document.getElementById('gymImageEnd').src = info.end;
+  const noteEl = document.getElementById('gymImageNote');
+  noteEl.textContent = match.note;
+  noteEl.classList.toggle('hidden', !match.note);
+  document.getElementById('gymImageHow').textContent = info.how;
+  document.getElementById('gymImageAvoid').textContent = info.avoid;
+  document.getElementById('gymImageCredit').textContent = info.credit;
+  const modal = document.getElementById('modalGymImage');
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+  modal.firstElementChild.scrollTop = 0;
+  gymImageOpener = opener || null;
+  document.getElementById('btnCloseGymImage').focus({ preventScroll: true });
+}
+
+function closeGymImageModal() {
+  const modal = document.getElementById('modalGymImage');
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+  if (gymImageOpener && gymImageOpener.isConnected) gymImageOpener.focus({ preventScroll: true });
+  gymImageOpener = null;
+}
+
+// Bắt ở pha capture để chạm ảnh không mở nhầm hộp sửa việc hay gập nhóm tập
+document.addEventListener('click', (e) => {
+  const thumb = e.target instanceof Element ? e.target.closest('[data-gym-img]') : null;
+  if (thumb) {
+    e.preventDefault();
+    e.stopPropagation();
+    openGymImageModal(thumb.getAttribute('data-gym-img'), thumb.getAttribute('data-gym-img-machine'), thumb);
+  } else if (e.target.id === 'modalGymImage' || (e.target instanceof Element && e.target.closest('#btnCloseGymImage'))) {
+    closeGymImageModal();
+  }
+}, true);
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || document.getElementById('modalGymImage').classList.contains('hidden')) return;
+  closeGymImageModal();
+  e.stopImmediatePropagation(); // chỉ đóng ảnh, giữ bảng đổi bài phía dưới
+});
+// Mất mạng và ảnh chưa lưu sẵn: bỏ ô ảnh, thẻ vẫn dùng bình thường
+document.addEventListener('error', (e) => {
+  const thumb = e.target instanceof HTMLImageElement ? e.target.closest('.gym-thumb') : null;
+  if (thumb) thumb.remove();
+}, true);
+
 function createTaskCardElement(task, isCompleted, options = {}) {
   const isGymExercise = task.gymType === 'exercise';
   const setChecks = isGymExercise
@@ -2298,6 +2677,14 @@ function createTaskCardElement(task, isCompleted, options = {}) {
     }
   }
 
+  const repeatKind = window.TaskTools.repeatOf(task);
+  if (repeatKind && !task.gymType) {
+    const repeatBadge = document.createElement('span');
+    repeatBadge.className = 'inline-flex items-center gap-1 font-semibold text-violet-300 bg-violet-500/10 px-2 py-0.5 rounded-md border border-violet-500/25';
+    repeatBadge.innerHTML = `<i data-lucide="repeat" class="w-3 h-3"></i> ${window.TaskTools.REPEAT_LABELS[repeatKind]}`;
+    metaLine.appendChild(repeatBadge);
+  }
+
   if (task.time) {
     const timeBadge = document.createElement('span');
     timeBadge.className = 'tabular-nums inline-flex items-center gap-1 font-semibold text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/20';
@@ -2326,10 +2713,15 @@ function createTaskCardElement(task, isCompleted, options = {}) {
   contentArea.appendChild(headBlock);
 
   // Machine subtitle line for Gym exercises
-  if (isGymExercise && task.gymMachine) {
+  if (isGymExercise && task.gymSwapFrom) {
+    const swapEl = document.createElement('div');
+    swapEl.className = 'text-[11px] text-amber-300 leading-snug break-words';
+    swapEl.textContent = `Thay cho: ${task.gymSwapFrom.title}`;
+    headBlock.appendChild(swapEl);
+  } else if (isGymExercise && task.gymMachine) {
     const machineEl = document.createElement('div');
     machineEl.className = 'text-[11px] text-slate-400 leading-snug break-words';
-    machineEl.textContent = `Máy: ${task.gymMachine}`;
+    machineEl.textContent = gymMachineLabel(task.gymMachine);
     headBlock.appendChild(machineEl);
   }
 
@@ -2368,7 +2760,18 @@ function createTaskCardElement(task, isCompleted, options = {}) {
       : `Tick từng hiệp (${setPct}%)`;
 
     setHeaderRow.appendChild(setCountBadge);
-    setHeaderRow.appendChild(setHintEl);
+    if (canReorderDayEx && window.TaskTools.restSeconds(task.gymRest) > 0) {
+      const busyBtn = document.createElement('button');
+      busyBtn.type = 'button';
+      busyBtn.setAttribute('data-gym-swap', task.id);
+      busyBtn.className = 'btn-busy inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full border bg-slate-950/90 text-slate-200 border-white/[0.14] hover:border-emerald-500/50 hover:text-emerald-300 transition-colors';
+      busyBtn.innerHTML = '<i data-lucide="arrow-left-right" class="w-3 h-3"></i> Máy bận';
+      busyBtn.title = 'Máy đang có người tập: đổi bài khác hoặc để cuối buổi';
+      busyBtn.onclick = (e) => { e.stopPropagation(); openGymSwapModal(task.id); };
+      setHeaderRow.appendChild(busyBtn);
+    } else {
+      setHeaderRow.appendChild(setHintEl);
+    }
     setSection.appendChild(setHeaderRow);
 
     // 3px progress bar
@@ -2610,6 +3013,9 @@ function createTaskCardElement(task, isCompleted, options = {}) {
     card.appendChild(leftRail);
   } else {
     card.appendChild(checkboxWrapper);
+  }
+  if (isGymExercise) {
+    card.insertAdjacentHTML('beforeend', gymThumbHtml(task.title, task.gymMachine));
   }
   card.appendChild(contentArea);
   card.appendChild(actionsGroup);
@@ -3218,16 +3624,15 @@ function clearGymWorkoutForDate(dateStr) {
     return;
   }
 
-  const removeIds = exerciseTasks.map(t => t.id);
-  const removeSet = new Set(removeIds);
-  appData.tasks = appData.tasks.filter(t => !removeSet.has(t.id));
-
-  if (!Array.isArray(appData.deletedIds)) {
-    appData.deletedIds = [];
-  }
-  const deletedIdsSet = new Set(appData.deletedIds);
-  removeIds.forEach(id => deletedIdsSet.add(id));
-  appData.deletedIds = Array.from(deletedIdsSet);
+  const logBefore = JSON.stringify(gymData?.dailyLogs?.[targetDate] || null);
+  const restoreTasks = removeTasks(exerciseTasks);
+  const undoClear = () => {
+    restoreTasks();
+    const prevLog = JSON.parse(logBefore);
+    if (prevLog) gymData.dailyLogs[targetDate] = { ...prevLog, updatedAt: Date.now() };
+    saveLocalGymData(true);
+    localStorage.setItem(STORAGE_KEY_GYM_DIRTY, '1');
+  };
 
   const now = Date.now();
   const log = ensureGymDailyLog(targetDate);
@@ -3251,7 +3656,7 @@ function clearGymWorkoutForDate(dateStr) {
   saveLocalData();
   renderApp();
   triggerCloudSync();
-  showToast(`Đã bỏ buổi tập (${removeIds.length} bài) của ngày ${formatShortVNDate(targetDate)}.`, 'info');
+  showUndoToast(`Đã bỏ buổi tập (${exerciseTasks.length} bài) ngày ${formatShortVNDate(targetDate)}`, undoClear);
 }
 
 function applyGymGroupToDate(groupId, dateStr, switchToDayAfter = false) {
@@ -3478,6 +3883,7 @@ function renderGymGroupsView() {
             const sugSetsTxt = Number(sug.sets) > 0 ? `${sug.sets} × ${sug.reps || '10-12'}` : (sug.reps || '');
             return `
               <div class="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-950/75 border border-white/[0.06]">
+                ${gymThumbHtml(sug.name, sug.machine)}
                 <div class="min-w-0 flex-1">
                   <div class="flex items-center gap-1.5 flex-wrap">
                     ${sug.tag ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap ${tagCls}">${escapeHtml(sug.tag)}</span>` : ''}
@@ -3561,16 +3967,19 @@ function renderGymGroupsView() {
                   <span class="hidden sm:block mt-1 text-slate-500 hover:text-slate-300 cursor-grab active:cursor-grabbing flex-shrink-0 select-none" title="Kéo thả để đổi thứ tự">
                     <i data-lucide="grip-vertical" class="w-3.5 h-3.5"></i>
                   </span>
+                  <div class="flex flex-col sm:flex-row items-center sm:items-start gap-1.5 flex-shrink-0">
                   <button type="button" data-gym-toggle-key="${groupIdEsc}::${exIdEsc}" class="tap-square sm:mt-0.5 w-6 h-6 rounded-lg flex items-center justify-center flex-shrink-0 border transition-colors active:scale-90 ${
                     ex.isKey
                       ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 font-bold'
                       : 'bg-slate-950/80 text-slate-600 hover:text-amber-300 border-white/[0.08]'
                   }" title="Đánh dấu bài chủ lực ★">★</button>
+                  ${gymThumbHtml(ex.name, ex.machine)}
+                  </div>
                   <div class="min-w-0 flex-1">
                     <div class="text-xs font-semibold text-slate-100 leading-snug break-words">
                       <span class="tabular-nums text-slate-500 mr-1">${idx + 1}.</span>${escapeHtml(ex.name)}
                     </div>
-                    ${ex.machine ? `<div class="text-[11px] text-slate-400 mt-0.5 break-words">Máy: ${escapeHtml(ex.machine)}</div>` : ''}
+                    ${ex.machine ? `<div class="text-[11px] text-slate-400 mt-0.5 break-words">${escapeHtml(gymMachineLabel(ex.machine))}</div>` : ''}
                     ${ex.alt ? `<div class="text-[10px] text-slate-500 mt-0.5 break-words">Thay thế: ${escapeHtml(ex.alt)}</div>` : ''}
                     <div class="flex flex-wrap items-center gap-1.5 mt-1">
                       ${setsText ? `<span class="tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">${escapeHtml(setsText)}${ex.rest && ex.rest !== '-' ? ' · ' + escapeHtml(ex.rest) : ''}</span>` : ''}
@@ -4286,6 +4695,8 @@ function openEditModal(taskId) {
   document.getElementById('editTaskDate').value = getTaskDate(task);
   document.getElementById('editTaskTime').value = task.time || task.dueTime || '';
   document.getElementById('editTaskNote').value = task.note || '';
+  document.getElementById('editTaskRepeat').value = window.TaskTools.repeatOf(task) || 'none';
+  document.getElementById('editTaskRepeatRow').classList.toggle('hidden', Boolean(task.gymType));
 
   const modal = document.getElementById('modalEditTask');
   modal.classList.remove('hidden');
@@ -5293,7 +5704,7 @@ function closeAddSheetModal() {
   }
 }
 
-function showToast(message, type = 'info') {
+function showToast(message, type = 'info', action = null) {
   const container = document.getElementById('toastContainer');
   if (!container) return;
   [...container.children].forEach((old) => {
@@ -5315,7 +5726,15 @@ function showToast(message, type = 'info') {
   }
 
   toast.className = `flex items-center gap-2.5 px-4 py-2.5 rounded-xl border shadow-xl text-xs font-medium transition-all duration-300 transform translate-y-4 opacity-0 pointer-events-none ${bgClasses}`;
-  toast.innerHTML = `<i data-lucide="${iconName}" class="w-4 h-4 flex-shrink-0"></i> <span>${escapeHtml(message)}</span>`;
+  toast.innerHTML = `<i data-lucide="${iconName}" class="w-4 h-4 flex-shrink-0"></i> <span class="min-w-0 break-words">${escapeHtml(message)}</span>`;
+  if (action) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-action pointer-events-auto flex-shrink-0 ml-auto -my-1 -mr-1.5 px-3 min-h-[44px] sm:min-h-[34px] rounded-lg text-xs font-bold text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 transition-colors';
+    btn.textContent = action.label;
+    btn.onclick = () => { toast.remove(); action.onClick(); };
+    toast.appendChild(btn);
+  }
 
   container.appendChild(toast);
   refreshIcons();
@@ -5331,7 +5750,7 @@ function showToast(message, type = 'info') {
     setTimeout(() => {
       if (toast.parentElement) toast.parentElement.removeChild(toast);
     }, 300);
-  }, type === 'error' ? 6000 : 3000);
+  }, action ? 7000 : (type === 'error' ? 6000 : 3000));
 }
 
 // ==========================================
@@ -6442,12 +6861,13 @@ document.addEventListener('DOMContentLoaded', () => {
   const inputTitle = document.getElementById('inputTaskTitle');
   const inputTime = document.getElementById('inputTaskTime');
   const inputNote = document.getElementById('inputTaskNote');
+  const inputRepeat = document.getElementById('inputTaskRepeat');
   const btnToggleNote = document.getElementById('btnToggleNoteField');
   const containerNote = document.getElementById('containerNoteField');
 
   // Phones: the time/note row only appears while adding, so the task list sits higher
   const syncAddFormOpen = () => {
-    const inUse = formAddTask.contains(document.activeElement) || inputTitle.value.trim() || inputTime.value || inputNote.value.trim();
+    const inUse = formAddTask.contains(document.activeElement) || inputTitle.value.trim() || inputTime.value || inputNote.value.trim() || inputRepeat.value !== 'none';
     formAddTask.classList.toggle('is-open', Boolean(inUse));
   };
   formAddTask.addEventListener('focusin', syncAddFormOpen);
@@ -6467,12 +6887,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const title = inputTitle.value.trim();
     if (!title) return;
 
-    addTask(title, selectedDate, inputTime.value, inputNote.value.trim());
+    addTask(title, selectedDate, inputTime.value, inputNote.value.trim(), inputRepeat.value);
 
     // Reset inputs
     inputTitle.value = '';
     inputTime.value = '';
     inputNote.value = '';
+    inputRepeat.value = 'none';
     containerNote.classList.add('hidden');
     inputTitle.focus();
   });
@@ -6502,9 +6923,27 @@ document.addEventListener('DOMContentLoaded', () => {
     const time = document.getElementById('editTaskTime').value;
     const note = document.getElementById('editTaskNote').value;
 
-    updateTask(id, title, date, time, note);
-    closeEditModal();
+    const repeat = document.getElementById('editTaskRepeat').value;
+
+    if (updateTask(id, title, date, time, note, repeat)) closeEditModal();
+    else document.getElementById('editTaskTitle').focus();
   });
+
+  // 7.1 Máy bận & đồng hồ nghỉ
+  const modalGymSwap = document.getElementById('modalGymSwap');
+  document.getElementById('btnCloseGymSwap').onclick = closeGymSwapModal;
+  modalGymSwap.addEventListener('click', (e) => { if (e.target === modalGymSwap) closeGymSwapModal(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeGymSwapModal();
+  });
+  document.getElementById('btnRestAdd').onclick = () => addRestSeconds(30);
+  document.getElementById('btnRestSkip').onclick = stopRestTimer;
+  const restToggle = document.getElementById('toggleRestTimer');
+  restToggle.checked = isRestTimerOn();
+  restToggle.onchange = () => {
+    if (restToggle.checked) localStorage.removeItem(STORAGE_KEY_REST_OFF);
+    else { localStorage.setItem(STORAGE_KEY_REST_OFF, '1'); stopRestTimer(); }
+  };
 
   // 8. Settings, Vault Lock Screen & Sync Modals
   document.getElementById('btnOpenSettings').onclick = openSettingsModal;
@@ -6547,7 +6986,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const preloadIosWidgetCode = () => {
     if (cachedIosWidgetCode) return Promise.resolve(cachedIosWidgetCode);
     if (loadingIosWidgetPromise) return loadingIosWidgetPromise;
-    loadingIosWidgetPromise = fetch('./ios-widget/ChecklistWidget.js?v=20261224_v263', { cache: 'no-store' })
+    loadingIosWidgetPromise = fetch('./ios-widget/ChecklistWidget.js?v=20261224_v280', { cache: 'no-store' })
       .then((res) => {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.text();
@@ -6911,6 +7350,10 @@ document.addEventListener('DOMContentLoaded', () => {
         sheetHiddenSince = Date.now();
       }
     } else if (document.visibilityState === 'visible') {
+      if (restTimer) {
+        renderRestBar();
+        if (restTimer && !restTimer.rung) keepScreenOnWhileResting();
+      }
       if (sheetHiddenSince > 0 && isSheetLayer2Enabled() && memorySheetCryptoKey) {
         if (Date.now() - sheetHiddenSince >= 60 * 1000) {
           lockSheetVaultNow(false, '🔒 Đã tự động khóa Bảng Tính sau khi bạn rời ứng dụng.');
@@ -6944,6 +7387,7 @@ document.addEventListener('DOMContentLoaded', () => {
     hideVaultLockScreen();
     if (typeof window.syncWidgetReturnBarVisibility === 'function') window.syncWidgetReturnBarVisibility();
     setChecklistViewMode('day');
+    resumeRestTimer();
     fetchCloudData(false);
   } else {
     clearInMemorySensitiveState();

@@ -3161,7 +3161,11 @@
 
     const replacedIds = existingOnDate.filter((t) => !t.completed).map((t) => t.id);
     const completedExerciseIds = new Set(
-      existingOnDate.filter((t) => t.completed && t.gymExerciseId).map((t) => canonicalizeExerciseId(t.gymExerciseId))
+      existingOnDate
+        .filter((t) => t.completed && t.gymExerciseId)
+        .flatMap((t) => [t.gymExerciseId, t.gymSwapFrom?.id])
+        .filter(Boolean)
+        .map((id) => canonicalizeExerciseId(id))
     );
     const dayLog = gymData?.dailyLogs?.[targetDate] || null;
     const existingLogWeights = dayLog?.weights || {};
