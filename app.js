@@ -1950,7 +1950,7 @@ function renderOverdueBanner() {
   const btnDismiss = document.createElement('button');
   btnDismiss.type = 'button';
   btnDismiss.id = 'btnDismissOverdueToday';
-  btnDismiss.className = 'w-6 h-6 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-white/10 text-slate-400 hover:text-white flex items-center justify-center transition-colors active:scale-95';
+  btnDismiss.className = 'tap-square w-6 h-6 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-white/10 text-slate-400 hover:text-white flex items-center justify-center transition-colors active:scale-95';
   btnDismiss.title = 'Ẩn nhắc quá hạn trong hôm nay';
   btnDismiss.setAttribute('aria-label', 'Ẩn nhắc quá hạn trong hôm nay');
   btnDismiss.innerHTML = '<i data-lucide="x" class="w-3.5 h-3.5"></i>';
@@ -2191,7 +2191,7 @@ function createTaskCardElement(task, isCompleted, options = {}) {
   checkboxWrapper.type = 'button';
 
   if (isGymExercise) {
-    checkboxWrapper.className = 'min-w-[36px] h-8 px-1 flex-shrink-0 rounded-xl flex items-center justify-center transition-colors duration-150 active:scale-90 mt-0.5 tabular-nums';
+    checkboxWrapper.className = 'tap-expand min-w-[36px] h-8 px-1 flex-shrink-0 rounded-xl flex items-center justify-center transition-colors duration-150 active:scale-90 mt-0.5 tabular-nums';
     if (isCompleted) {
       checkboxWrapper.className += ' bg-emerald-500 border border-emerald-400 text-white check-pop';
       checkboxWrapper.innerHTML = '<i data-lucide="check" class="w-4 h-4 stroke-[3]"></i>';
@@ -2219,7 +2219,8 @@ function createTaskCardElement(task, isCompleted, options = {}) {
       };
     }
   } else {
-    checkboxWrapper.className = 'w-7 h-7 flex-shrink-0 rounded-lg flex items-center justify-center transition-colors duration-150 active:scale-90 mt-0.5';
+    checkboxWrapper.setAttribute('aria-label', isCompleted ? 'Bỏ đánh dấu hoàn thành' : 'Đánh dấu hoàn thành');
+    checkboxWrapper.className = 'tap-expand w-7 h-7 flex-shrink-0 rounded-lg flex items-center justify-center transition-colors duration-150 active:scale-90 mt-0.5';
     if (isCompleted) {
       checkboxWrapper.className += ' bg-emerald-500 border border-emerald-400 text-white check-pop';
       checkboxWrapper.innerHTML = '<i data-lucide="check" class="w-4 h-4 stroke-[3]"></i>';
@@ -2388,7 +2389,7 @@ function createTaskCardElement(task, isCompleted, options = {}) {
       const pill = document.createElement('button');
       pill.type = 'button';
       pill.setAttribute('aria-pressed', checked ? 'true' : 'false');
-      pill.className = `min-h-[34px] px-2.5 py-1 rounded-xl text-[11px] font-bold inline-flex items-center gap-1.5 transition-all duration-150 active:scale-95 select-none whitespace-nowrap tabular-nums border ${
+      pill.className = `min-h-[44px] sm:min-h-[34px] px-2.5 py-1 rounded-xl text-[11px] font-bold inline-flex items-center gap-1.5 transition-all duration-150 active:scale-95 select-none whitespace-nowrap tabular-nums border ${
         checked
           ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50 hover:bg-emerald-500/30 shadow-sm shadow-emerald-950/30'
           : 'bg-slate-950/90 text-slate-300 border-white/[0.12] hover:border-emerald-500/40 hover:bg-slate-800/90'
@@ -2444,7 +2445,7 @@ function createTaskCardElement(task, isCompleted, options = {}) {
     weightRow.onclick = (e) => e.stopPropagation();
 
     const weightWrap = document.createElement('div');
-    weightWrap.className = `inline-flex items-center gap-1 max-w-full min-w-0 rounded-lg px-1.5 sm:px-2 py-1 border transition-colors ${
+    weightWrap.className = `inline-flex items-center gap-1 min-h-[44px] sm:min-h-0 max-w-full min-w-0 rounded-lg px-1.5 sm:px-2 py-1 border transition-colors ${
       savedWeight !== null
         ? 'bg-emerald-500/10 border-emerald-500/35'
         : (task.gymIsKey ? 'bg-amber-500/10 border-amber-500/30' : 'bg-slate-950/90 border-white/[0.1]')
@@ -2474,7 +2475,7 @@ function createTaskCardElement(task, isCompleted, options = {}) {
     const commitWeight = () => {
       updateExerciseTaskWeight(task.id, kgInput.value);
       const valNum = window.GymPlan ? window.GymPlan.parsePositiveWeight(kgInput.value) : null;
-      weightWrap.className = `inline-flex items-center gap-1 max-w-full min-w-0 rounded-lg px-1.5 sm:px-2 py-1 border transition-colors ${
+      weightWrap.className = `inline-flex items-center gap-1 min-h-[44px] sm:min-h-0 max-w-full min-w-0 rounded-lg px-1.5 sm:px-2 py-1 border transition-colors ${
         valNum !== null
           ? 'bg-emerald-500/10 border-emerald-500/35'
           : (task.gymIsKey ? 'bg-amber-500/10 border-amber-500/30' : 'bg-slate-950/90 border-white/[0.1]')
@@ -2513,7 +2514,7 @@ function createTaskCardElement(task, isCompleted, options = {}) {
     const moveBtn = document.createElement('button');
     moveBtn.type = 'button';
     if (isOverdue) {
-      moveBtn.className = 'px-2 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 hover:text-amber-200 border border-amber-500/30 transition-colors flex items-center gap-1 active:scale-95 whitespace-nowrap';
+      moveBtn.className = 'tap-square justify-center px-2 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 hover:text-amber-200 border border-amber-500/30 transition-colors flex items-center gap-1 active:scale-95 whitespace-nowrap';
       moveBtn.title = 'Dời công việc về hôm nay';
       moveBtn.innerHTML = '<i data-lucide="calendar-check" class="w-3.5 h-3.5"></i> <span class="hidden sm:inline">Về hôm nay</span>';
       moveBtn.onclick = (e) => {
@@ -2521,7 +2522,7 @@ function createTaskCardElement(task, isCompleted, options = {}) {
         moveTaskToToday(task.id);
       };
     } else {
-      moveBtn.className = 'px-2 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-emerald-400 border border-white/[0.06] transition-colors flex items-center gap-1 active:scale-95 whitespace-nowrap';
+      moveBtn.className = 'tap-square justify-center px-2 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-emerald-400 border border-white/[0.06] transition-colors flex items-center gap-1 active:scale-95 whitespace-nowrap';
       moveBtn.title = 'Dời công việc sang ngày mai';
       moveBtn.innerHTML = '<i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i> <span class="hidden sm:inline">Dời mai</span>';
       moveBtn.onclick = (e) => {
@@ -2535,7 +2536,7 @@ function createTaskCardElement(task, isCompleted, options = {}) {
   // Edit Button
   const editBtn = document.createElement('button');
   editBtn.type = 'button';
-  editBtn.className = 'p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors active:scale-95';
+  editBtn.className = 'hidden sm:block p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors active:scale-95';
   editBtn.title = 'Chỉnh sửa';
   editBtn.innerHTML = '<i data-lucide="edit-2" class="w-3.5 h-3.5"></i>';
   editBtn.onclick = (e) => {
@@ -2547,7 +2548,7 @@ function createTaskCardElement(task, isCompleted, options = {}) {
   // Delete Button
   const deleteBtn = document.createElement('button');
   deleteBtn.type = 'button';
-  deleteBtn.className = 'p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors active:scale-95';
+  deleteBtn.className = 'tap-square flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors active:scale-95';
   deleteBtn.title = 'Xóa';
   deleteBtn.innerHTML = '<i data-lucide="trash-2" class="w-3.5 h-3.5"></i>';
   deleteBtn.onclick = (e) => {
@@ -2567,11 +2568,11 @@ function createTaskCardElement(task, isCompleted, options = {}) {
     const isLastEx = exIdx >= exTotal - 1;
 
     const reorderCol = document.createElement('div');
-    reorderCol.className = 'flex flex-col items-center gap-0.5 pt-0.5';
+    reorderCol.className = 'flex flex-col items-center gap-1 sm:gap-0.5 pt-1.5 sm:pt-0.5';
     reorderCol.onclick = (e) => e.stopPropagation();
 
     const gripEl = document.createElement('span');
-    gripEl.className = 'text-slate-600 hover:text-slate-300 cursor-grab active:cursor-grabbing p-0.5 select-none';
+    gripEl.className = 'hidden sm:block text-slate-600 hover:text-slate-300 cursor-grab active:cursor-grabbing p-0.5 select-none';
     gripEl.title = 'Kéo thả để đổi thứ tự bài tập';
     gripEl.innerHTML = '<i data-lucide="grip-vertical" class="w-3.5 h-3.5"></i>';
 
@@ -2581,7 +2582,7 @@ function createTaskCardElement(task, isCompleted, options = {}) {
     btnUp.disabled = isFirstEx;
     btnUp.title = 'Đưa bài lên trên';
     btnUp.textContent = '↑';
-    btnUp.className = `w-7 h-5 rounded-md text-[11px] font-bold flex items-center justify-center border transition-colors ${
+    btnUp.className = `w-11 sm:w-7 sm:h-5 rounded-md text-[11px] font-bold flex items-center justify-center border transition-colors ${
       isFirstEx
         ? 'bg-slate-950/40 text-slate-600 border-white/[0.04] opacity-40 cursor-not-allowed'
         : 'bg-slate-950/90 hover:bg-emerald-500/20 text-slate-300 hover:text-emerald-300 border-white/[0.1] active:scale-90'
@@ -2593,7 +2594,7 @@ function createTaskCardElement(task, isCompleted, options = {}) {
     btnDown.disabled = isLastEx;
     btnDown.title = 'Đưa bài xuống dưới';
     btnDown.textContent = '↓';
-    btnDown.className = `w-7 h-5 rounded-md text-[11px] font-bold flex items-center justify-center border transition-colors ${
+    btnDown.className = `w-11 sm:w-7 sm:h-5 rounded-md text-[11px] font-bold flex items-center justify-center border transition-colors ${
       isLastEx
         ? 'bg-slate-950/40 text-slate-600 border-white/[0.04] opacity-40 cursor-not-allowed'
         : 'bg-slate-950/90 hover:bg-emerald-500/20 text-slate-300 hover:text-emerald-300 border-white/[0.1] active:scale-90'
@@ -3554,10 +3555,10 @@ function renderGymGroupsView() {
             return `
               <div draggable="true" data-gym-ex-row="${groupIdEsc}::${exIdEsc}" class="flex items-start justify-between gap-2 p-2.5 rounded-xl bg-slate-900/90 border border-white/[0.06] transition-colors">
                 <div class="flex items-start gap-1.5 sm:gap-2 min-w-0 flex-1">
-                  <span class="mt-1 text-slate-500 hover:text-slate-300 cursor-grab active:cursor-grabbing flex-shrink-0 select-none" title="Kéo thả để đổi thứ tự">
+                  <span class="hidden sm:block mt-1 text-slate-500 hover:text-slate-300 cursor-grab active:cursor-grabbing flex-shrink-0 select-none" title="Kéo thả để đổi thứ tự">
                     <i data-lucide="grip-vertical" class="w-3.5 h-3.5"></i>
                   </span>
-                  <button type="button" data-gym-toggle-key="${groupIdEsc}::${exIdEsc}" class="mt-0.5 w-6 h-6 rounded-lg flex items-center justify-center flex-shrink-0 border transition-colors active:scale-90 ${
+                  <button type="button" data-gym-toggle-key="${groupIdEsc}::${exIdEsc}" class="tap-square sm:mt-0.5 w-6 h-6 rounded-lg flex items-center justify-center flex-shrink-0 border transition-colors active:scale-90 ${
                     ex.isKey
                       ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 font-bold'
                       : 'bg-slate-950/80 text-slate-600 hover:text-amber-300 border-white/[0.08]'
@@ -3576,22 +3577,22 @@ function renderGymGroupsView() {
                 </div>
                 <div class="flex flex-col items-end gap-1 flex-shrink-0">
                   <div class="flex items-center gap-1">
-                    <button type="button" data-gym-move-ex="${groupIdEsc}::${exIdEsc}::up" ${isFirst ? 'disabled' : ''} class="w-6 h-6 rounded-lg text-[11px] font-bold flex items-center justify-center border transition-colors ${
+                    <button type="button" data-gym-move-ex="${groupIdEsc}::${exIdEsc}::up" ${isFirst ? 'disabled' : ''} class="tap-square w-6 h-6 rounded-lg text-[11px] font-bold flex items-center justify-center border transition-colors ${
                       isFirst
                         ? 'bg-slate-950/40 text-slate-600 border-white/[0.04] opacity-40 cursor-not-allowed'
                         : 'bg-slate-950/90 hover:bg-emerald-500/20 text-slate-300 hover:text-emerald-300 border-white/[0.1] active:scale-90'
                     }" title="Đưa lên trên">↑</button>
-                    <button type="button" data-gym-move-ex="${groupIdEsc}::${exIdEsc}::down" ${isLast ? 'disabled' : ''} class="w-6 h-6 rounded-lg text-[11px] font-bold flex items-center justify-center border transition-colors ${
+                    <button type="button" data-gym-move-ex="${groupIdEsc}::${exIdEsc}::down" ${isLast ? 'disabled' : ''} class="tap-square w-6 h-6 rounded-lg text-[11px] font-bold flex items-center justify-center border transition-colors ${
                       isLast
                         ? 'bg-slate-950/40 text-slate-600 border-white/[0.04] opacity-40 cursor-not-allowed'
                         : 'bg-slate-950/90 hover:bg-emerald-500/20 text-slate-300 hover:text-emerald-300 border-white/[0.1] active:scale-90'
                     }" title="Đưa xuống dưới">↓</button>
                   </div>
                   <div class="flex items-center gap-0.5">
-                    <button type="button" data-gym-edit-ex="${groupIdEsc}::${exIdEsc}" class="p-1.5 rounded-lg text-slate-400 hover:text-emerald-300 hover:bg-emerald-500/10 flex-shrink-0 transition-colors" title="Sửa nhanh bài tập">
+                    <button type="button" data-gym-edit-ex="${groupIdEsc}::${exIdEsc}" class="tap-square flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:text-emerald-300 hover:bg-emerald-500/10 flex-shrink-0 transition-colors" title="Sửa nhanh bài tập">
                       <i data-lucide="edit-2" class="w-3.5 h-3.5"></i>
                     </button>
-                    <button type="button" data-gym-del-ex="${groupIdEsc}::${exIdEsc}" class="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 flex-shrink-0 transition-colors" title="Xóa bài tập này">
+                    <button type="button" data-gym-del-ex="${groupIdEsc}::${exIdEsc}" class="tap-square flex items-center justify-center p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 flex-shrink-0 transition-colors" title="Xóa bài tập này">
                       <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                     </button>
                   </div>
@@ -4195,14 +4196,14 @@ function renderHistoryView() {
 
     visibleTasks.forEach(t => {
       const row = document.createElement('div');
-      row.className = 'flex items-center justify-between gap-2 text-xs py-1.5 px-2 rounded-lg bg-slate-950/40';
+      row.className = 'min-h-[44px] sm:min-h-0 flex items-center justify-between gap-2 text-xs py-1.5 px-2 rounded-lg bg-slate-950/40';
 
       const rowLeft = document.createElement('div');
       rowLeft.className = 'flex items-center gap-2 min-w-0 flex-1';
 
       const toggleBtn = document.createElement('button');
       toggleBtn.type = 'button';
-      toggleBtn.className = `w-5 h-5 rounded-md flex items-center justify-center flex-shrink-0 transition active:scale-90 ${
+      toggleBtn.className = `tap-expand w-5 h-5 rounded-md flex items-center justify-center flex-shrink-0 transition active:scale-90 ${
         t.completed
           ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
           : 'bg-slate-900 text-slate-500 hover:text-emerald-400 border border-white/10 hover:border-emerald-500/40'
@@ -5028,13 +5029,19 @@ function renderSheetsView() {
       } else {
         tbody.innerHTML = filteredRows.map((r, idx) => {
           const rowIdEsc = escapeHtml(r.id);
-          const cellsHtml = columns.map((col, colIdx) => renderSheetCellHtml(r, col, colIdx)).join('');
+          const cellsHtml = columns.map((col, colIdx) => {
+            const isEmpty = r[col.id] === null || r[col.id] === undefined || String(r[col.id]).trim() === '';
+            const attrs = `<td data-label="${escapeHtml(col.name || col.id)}"${isEmpty ? ' data-empty="1"' : ''} `;
+            return renderSheetCellHtml(r, col, colIdx)
+              .replace('<td ', () => attrs)
+              .replace('class="', () => (colIdx === 0 ? 'class="sheet-title ' : 'class="'));
+          }).join('');
 
           return `
-            <tr class="hover:bg-slate-800/40 transition-colors">
-              <td class="px-2.5 py-2.5 text-center text-slate-500 font-mono tabular-nums text-[11px]">${idx + 1}</td>
+            <tr class="sheet-row hover:bg-slate-800/40 transition-colors">
+              <td class="sheet-index px-2.5 py-2.5 text-center text-slate-500 font-mono tabular-nums text-[11px]">${idx + 1}</td>
               ${cellsHtml}
-              <td class="px-3 py-2.5 text-center">
+              <td class="sheet-actions px-3 py-2.5 text-center">
                 <div class="flex items-center justify-center gap-1">
                   <button type="button" data-edit-row="${rowIdEsc}" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-emerald-400 transition-colors" title="Sửa">
                     <i data-lucide="edit-2" class="w-3.5 h-3.5"></i>
@@ -5286,7 +5293,12 @@ function closeAddSheetModal() {
 function showToast(message, type = 'info') {
   const container = document.getElementById('toastContainer');
   if (!container) return;
+  [...container.children].forEach((old) => {
+    if (type === 'error' || old.dataset.type !== 'error') old.remove();
+  });
   const toast = document.createElement('div');
+  toast.dataset.type = type;
+  toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
 
   let bgClasses = 'bg-slate-900 border-white/10 text-slate-200';
   let iconName = 'info';
@@ -5299,7 +5311,7 @@ function showToast(message, type = 'info') {
     iconName = 'alert-circle';
   }
 
-  toast.className = `flex items-center gap-2.5 px-4 py-2.5 rounded-xl border shadow-xl text-xs font-medium transition-all duration-300 transform translate-y-4 opacity-0 pointer-events-auto ${bgClasses}`;
+  toast.className = `flex items-center gap-2.5 px-4 py-2.5 rounded-xl border shadow-xl text-xs font-medium transition-all duration-300 transform translate-y-4 opacity-0 pointer-events-none ${bgClasses}`;
   toast.innerHTML = `<i data-lucide="${iconName}" class="w-4 h-4 flex-shrink-0"></i> <span>${escapeHtml(message)}</span>`;
 
   container.appendChild(toast);
@@ -5316,7 +5328,7 @@ function showToast(message, type = 'info') {
     setTimeout(() => {
       if (toast.parentElement) toast.parentElement.removeChild(toast);
     }, 300);
-  }, 3000);
+  }, type === 'error' ? 6000 : 3000);
 }
 
 // ==========================================
@@ -6430,6 +6442,16 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnToggleNote = document.getElementById('btnToggleNoteField');
   const containerNote = document.getElementById('containerNoteField');
 
+  // Phones: the time/note row only appears while adding, so the task list sits higher
+  const syncAddFormOpen = () => {
+    const inUse = formAddTask.contains(document.activeElement) || inputTitle.value.trim() || inputTime.value || inputNote.value.trim();
+    formAddTask.classList.toggle('is-open', Boolean(inUse));
+  };
+  formAddTask.addEventListener('focusin', syncAddFormOpen);
+  document.addEventListener('pointerdown', (e) => {
+    if (!formAddTask.contains(e.target)) setTimeout(syncAddFormOpen, 200);
+  });
+
   btnToggleNote.onclick = () => {
     containerNote.classList.toggle('hidden');
     if (!containerNote.classList.contains('hidden')) {
@@ -6522,7 +6544,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const preloadIosWidgetCode = () => {
     if (cachedIosWidgetCode) return Promise.resolve(cachedIosWidgetCode);
     if (loadingIosWidgetPromise) return loadingIosWidgetPromise;
-    loadingIosWidgetPromise = fetch('./ios-widget/ChecklistWidget.js?v=20261224_v261', { cache: 'no-store' })
+    loadingIosWidgetPromise = fetch('./ios-widget/ChecklistWidget.js?v=20261224_v262', { cache: 'no-store' })
       .then((res) => {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.text();

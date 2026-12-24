@@ -36,6 +36,9 @@
             darkCard: '#111827',
             darkElevated: '#1f293d',
             darkBorder: 'rgba(255, 255, 255, 0.08)',
+            // Đậm hơn mặc định để chữ trắng trên nút đạt tương phản >= 4.5
+            emerald: { 600: '#047857' },
+            slate: { 500: '#8291a7' },
           }
         }
       }
@@ -119,6 +122,56 @@
     .tabular-nums {
       font-variant-numeric: tabular-nums;
     }
+    /* ===== Dễ đọc & dễ bấm (v2.6.2) ===== */
+    /* Chữ nhỏ nhất 12px */
+    .text-\[9px\], .text-\[10px\], .text-\[11px\], .text-\[11\.5px\] { font-size: 12px !important; }
+    /* Nút xanh khi rê chuột vẫn đủ tương phản với chữ trắng */
+    .hover\:bg-emerald-500:hover { background-color: #065f46 !important; }
+
+    @media (max-width: 639px) {
+      /* Vùng bấm tối thiểu 44px */
+      button, select, input[type="text"], input[type="password"], input[type="date"] { min-height: 44px; }
+      header button, .tap-square { min-width: 44px; }
+      button[aria-label^="Đóng"], button[id^="btnClose"], #btnDismissWidgetBar { min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
+      /* Ô tick: giữ hình gọn, nới vùng bấm bằng lớp trong suốt */
+      .tap-expand { position: relative; min-height: 0; }
+      .tap-expand::after { content: ""; position: absolute; top: 50%; left: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
+      /* Nút dạng chữ trong dòng tiêu đề: vùng bấm cao nhưng không đẩy bố cục */
+      #btnMoveAllToTomorrow, #btnToggleCompletedList { margin-block: -10px; }
+
+      #btnToggleVaultPwdVis, #btnToggleSheetUnlockPwd { min-width: 44px; right: 0; display: inline-flex; align-items: center; justify-content: center; }
+
+      /* Đưa danh sách việc lên cao hơn */
+      #viewChecklist { gap: 8px; }
+      #checklistDaySection { gap: 8px; }
+      #mainTabsBar button { min-height: 44px; padding-block: 3px; gap: 2px; }
+      #dayHeaderCard { background: transparent; border-color: transparent; padding: 0 2px; }
+      #dayHeaderCard > div:last-child { margin-top: 6px; }
+      #gymQuickBar { padding-block: 0; }
+      #btnToggleGymQuickControls { background: transparent; border-color: transparent; padding-inline: 4px; }
+      .relative > svg.absolute.left-3 { top: 50%; transform: translateY(-50%); }
+      #formAddTask:not(.is-open) .add-extra { display: none; }
+
+      /* Bảng tính: mỗi dòng thành một thẻ */
+      #sheetTableScrollWrap { max-height: none; overflow: visible; }
+      #sheetTableScrollWrap table, #sheetTableBody { display: block; white-space: normal; }
+      #sheetTableHead { display: none; }
+      #sheetTableBody > tr { display: block; }
+      #sheetTableBody > tr > td { display: block; }
+      #sheetTableBody > tr.sheet-row { padding: 10px 14px; }
+      #sheetTableBody > tr.sheet-row > td { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0; min-height: 36px; text-align: right; font-size: 13px; }
+      #sheetTableBody > tr.sheet-row > td::before { content: attr(data-label); flex: 0 0 auto; max-width: 40%; color: #94a3b8; font: 500 12px/1.3 Inter, system-ui, sans-serif; text-align: left; }
+      #sheetTableBody > tr.sheet-row > td > div { min-width: 0; max-width: 100%; justify-content: flex-end; }
+      #sheetTableBody > tr.sheet-row .truncate { max-width: 100%; }
+      #sheetTableBody > tr.sheet-row > td.sheet-title { text-align: left; font-size: 15px; font-weight: 700; color: #f1f5f9; }
+      #sheetTableBody > tr.sheet-row > td.sheet-title::before, #sheetTableBody > tr.sheet-row > td.sheet-actions::before { content: none; }
+      #sheetTableBody > tr.sheet-row > td.sheet-index, #sheetTableBody > tr.sheet-row > td[data-empty="1"]:not(.sheet-title) { display: none; }
+      #sheetTableBody > tr.sheet-row button { min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
+      #sheetTableBody > tr.sheet-row > td.sheet-actions { justify-content: flex-end; }
+      #sheetTableBody > tr.sheet-row > td.sheet-actions > div { gap: 8px; }
+
+      #toastContainer { left: 14px; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
+    }
   </style>
 </head>
 <body class="bg-darkBg text-slate-100 min-h-screen min-h-dvh font-sans flex flex-col antialiased selection:bg-emerald-500 selection:text-white">
@@ -198,7 +251,7 @@
           <h1 class="text-[15px] sm:text-base font-bold tracking-tight text-white flex items-center gap-1.5 whitespace-nowrap">
             <span class="sm:hidden">Checklist</span>
             <span class="hidden sm:inline">Checklist Cá Nhân</span>
-            <span class="whitespace-nowrap flex-shrink-0 text-[10px] leading-none uppercase tracking-wider font-semibold bg-emerald-500/15 text-emerald-400 px-1.5 py-0.5 rounded-md border border-emerald-500/25">24/7</span>
+            <span class="hidden sm:inline whitespace-nowrap flex-shrink-0 text-[10px] leading-none uppercase tracking-wider font-semibold bg-emerald-500/15 text-emerald-400 px-1.5 py-0.5 rounded-md border border-emerald-500/25">24/7</span>
           </h1>
           <p class="text-[11px] text-slate-400 hidden sm:block leading-tight mt-0.5">Lên kế hoạch kỷ luật • Đồng bộ tức thì</p>
         </div>
@@ -228,7 +281,7 @@
 
   <!-- Navigation Tabs (Checklist vs Bảng Tính Sheets vs Auto FB vs Nhật ký Lịch sử) -->
   <div class="max-w-3xl mx-auto w-full px-3.5 sm:px-4 pt-3 pb-1">
-    <div class="grid grid-cols-4 gap-1 bg-slate-900/90 p-1 rounded-xl border border-white/[0.08]">
+    <div id="mainTabsBar" class="grid grid-cols-4 gap-1 bg-slate-900/90 p-1 rounded-xl border border-white/[0.08]">
       <button id="tabBtnChecklist" type="button" class="flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 py-2 px-1 rounded-[8px] text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-colors duration-150 bg-emerald-600 text-white">
         <i data-lucide="list-todo" class="w-4 h-4 flex-shrink-0"></i>
         <span>Checklist</span>
@@ -292,7 +345,7 @@
       <div id="checklistDaySection" class="flex flex-col gap-2.5 sm:gap-3">
 
       <!-- Compact Today Progress & Date Header -->
-      <div class="bg-slate-900/90 rounded-2xl px-3.5 py-2.5 border border-white/[0.08]">
+      <div id="dayHeaderCard" class="bg-slate-900/90 rounded-2xl px-3.5 py-2.5 border border-white/[0.08]">
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-1.5 min-w-0">
             <span id="badgeDayRelation" class="whitespace-nowrap text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex-shrink-0">Hôm nay</span>
@@ -377,15 +430,15 @@
             <div class="relative flex-1 min-w-0">
               <input type="text" id="inputTaskTitle" placeholder="Thêm công việc mới..." class="w-full bg-slate-950/90 text-sm text-white placeholder-slate-500 rounded-xl px-3 py-2 border border-white/[0.08] focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/40 transition-colors">
             </div>
-            <button type="submit" aria-label="Thêm công việc" class="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-3 sm:px-3.5 py-2 rounded-xl text-sm transition-colors active:scale-95 flex items-center justify-center gap-1 flex-shrink-0">
+            <button type="submit" aria-label="Thêm công việc" class="tap-square bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-3 sm:px-3.5 py-2 rounded-xl text-sm transition-colors active:scale-95 flex items-center justify-center gap-1 flex-shrink-0">
               <i data-lucide="plus" class="w-4 h-4 flex-shrink-0"></i>
               <span class="hidden sm:inline">Thêm</span>
             </button>
           </div>
 
           <!-- Compact Secondary Options Row: Time + Note -->
-          <div class="flex items-center gap-1.5 text-xs">
-            <label class="flex items-center gap-1.5 bg-slate-950 px-2.5 py-1 rounded-lg border border-white/[0.06] text-slate-300 cursor-pointer">
+          <div class="add-extra flex items-center gap-1.5 text-xs">
+            <label class="flex items-center gap-1.5 min-h-[44px] sm:min-h-0 bg-slate-950 px-2.5 py-1 rounded-lg border border-white/[0.06] text-slate-300 cursor-pointer">
               <i data-lucide="clock" class="w-3 h-3 text-amber-400 flex-shrink-0"></i>
               <input type="time" id="inputTaskTime" aria-label="Giờ hẹn" class="tabular-nums bg-transparent text-[11px] text-slate-200 focus:outline-none cursor-pointer min-w-[76px]">
             </label>
@@ -1466,11 +1519,11 @@
   </footer>
 
   <!-- Zero-Knowledge E2EE Cloudflare Vault Crypto Client -->
-  <script src="vault-crypto.js?v=20261224_v261"></script>
+  <script src="vault-crypto.js?v=20261224_v262"></script>
   <!-- Gym Plan 6 Buổi LPP & 5 Buổi PPL/UL Data & Analytics Engine -->
-  <script src="gym-data.js?v=20261224_v261"></script>
+  <script src="gym-data.js?v=20261224_v262"></script>
   <!-- Main JavaScript App -->
-  <script src="app.js?v=20261224_v261"></script>
+  <script src="app.js?v=20261224_v262"></script>
 
   <!-- PWA Service Worker Registration -->
   <script>
