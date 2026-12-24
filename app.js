@@ -716,19 +716,7 @@ async function loadLocalSheetsData() {
     }
   }
 
-  // Fallback: fetch bundled sheets_data.json without bumping updatedAt above cloud
-  try {
-    const res = await fetch('./sheets_data.json');
-    if (res.ok) {
-      const initSheets = await res.json();
-      if (initSheets && Array.isArray(initSheets.sheets)) {
-        sheetsData = initSheets;
-        saveLocalSheetsData(false);
-      }
-    }
-  } catch (err) {
-    console.warn('Could not load fallback sheets_data.json:', err);
-  }
+  // Không có bản lưu trên máy: chờ dữ liệu mã hóa từ Vault. KHÔNG đóng gói dữ liệu bảng tính trong repo công khai.
   renderSheetVaultGateUI();
 }
 
@@ -6534,7 +6522,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const preloadIosWidgetCode = () => {
     if (cachedIosWidgetCode) return Promise.resolve(cachedIosWidgetCode);
     if (loadingIosWidgetPromise) return loadingIosWidgetPromise;
-    loadingIosWidgetPromise = fetch('./ios-widget/ChecklistWidget.js?v=20261223_v26', { cache: 'no-store' })
+    loadingIosWidgetPromise = fetch('./ios-widget/ChecklistWidget.js?v=20261224_v261', { cache: 'no-store' })
       .then((res) => {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.text();

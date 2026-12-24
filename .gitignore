@@ -1,0 +1,13 @@
+# Repo này CÔNG KHAI: không bao giờ commit dữ liệu người dùng hay khóa.
+sheets_data*.json
+checklist_data*.json
+gym_data*.json
+tunnel_status*.json
+account_sheets*.json
+vault_credentials*.json
+remote_config*.json
+my_checklist_backup_*.json
+.env*
+*.bundle
+*.pem
+*.key
