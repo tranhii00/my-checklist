@@ -2172,7 +2172,7 @@ function createTaskCardElement(task, isCompleted, options = {}) {
 
   const canReorderDayEx = isGymExercise && !isCompleted && Boolean(options.allowGymReorder);
   const card = document.createElement('div');
-  card.className = `task-card group flex items-start gap-2.5 sm:gap-3 p-3.5 rounded-2xl border transition-colors duration-150 ${
+  card.className = `task-card ${isGymExercise ? 'task-gym' : 'task-simple'} group flex items-start gap-2.5 sm:gap-3 p-3.5 rounded-2xl border transition-colors duration-150 ${
     isCompleted
       ? (isGymExercise
           ? 'bg-slate-900/60 border-emerald-500/20 opacity-90 hover:opacity-100'
@@ -2236,7 +2236,7 @@ function createTaskCardElement(task, isCompleted, options = {}) {
 
   // Content Area: Title, Time, Note, Per-Set Checkboxes, Completed Timestamp
   const contentArea = document.createElement('div');
-  contentArea.className = 'flex-1 min-w-0 flex flex-col gap-1 cursor-pointer';
+  contentArea.className = 'task-content flex-1 min-w-0 flex flex-col gap-1 cursor-pointer';
   contentArea.onclick = () => openEditModal(task.id);
 
   // Title line with Gym Order & ★ Key badge support
@@ -2319,25 +2319,29 @@ function createTaskCardElement(task, isCompleted, options = {}) {
     metaLine.appendChild(noteBadge);
   }
 
-  contentArea.appendChild(titleEl);
+  // Title, machine and badges sit together so phones can give the sets below them the full card width
+  const headBlock = document.createElement('div');
+  headBlock.className = 'task-head min-w-0 flex flex-col gap-1';
+  headBlock.appendChild(titleEl);
+  contentArea.appendChild(headBlock);
 
   // Machine subtitle line for Gym exercises
   if (isGymExercise && task.gymMachine) {
     const machineEl = document.createElement('div');
     machineEl.className = 'text-[11px] text-slate-400 leading-snug break-words';
     machineEl.textContent = `Máy: ${task.gymMachine}`;
-    contentArea.appendChild(machineEl);
+    headBlock.appendChild(machineEl);
   }
 
   if (metaLine.childNodes.length > 0) {
-    contentArea.appendChild(metaLine);
+    headBlock.appendChild(metaLine);
   }
 
   // Per-Set Sub-Checkboxes inside every Gym exercise card (BOTH pending & completed)
   if (isGymExercise && totalSets > 0) {
     const setPct = Math.round((doneSets / totalSets) * 100);
     const setSection = document.createElement('div');
-    setSection.className = 'mt-1.5 pt-2 border-t border-white/[0.06] flex flex-col gap-1.5';
+    setSection.className = 'task-sets mt-1.5 pt-2 border-t border-white/[0.06] flex flex-col gap-1.5';
     setSection.onclick = (e) => e.stopPropagation();
 
     const setHeaderRow = document.createElement('div');
@@ -2382,7 +2386,7 @@ function createTaskCardElement(task, isCompleted, options = {}) {
 
     // Thumb-friendly row of set pills ([☐ Hiệp 1], [☑ Hiệp 2], [☐ Hiệp 3]...)
     const pillsRow = document.createElement('div');
-    pillsRow.className = 'flex flex-wrap items-center gap-1.5 pt-0.5';
+    pillsRow.className = 'task-set-pills flex flex-wrap items-center gap-1.5 pt-0.5';
 
     for (let idx = 0; idx < totalSets; idx += 1) {
       const checked = Boolean(setChecks[idx]);
@@ -2441,7 +2445,7 @@ function createTaskCardElement(task, isCompleted, options = {}) {
       : null;
 
     const weightRow = document.createElement('div');
-    weightRow.className = 'flex flex-wrap items-center gap-1.5 mt-1';
+    weightRow.className = 'task-weight flex flex-wrap items-center gap-1.5 mt-1';
     weightRow.onclick = (e) => e.stopPropagation();
 
     const weightWrap = document.createElement('div');
@@ -2461,7 +2465,7 @@ function createTaskCardElement(task, isCompleted, options = {}) {
     kgInput.min = '0';
     kgInput.setAttribute('inputmode', 'decimal');
     kgInput.className = 'tabular-nums w-[92px] sm:w-[120px] min-w-0 bg-transparent text-[11px] sm:text-xs font-bold text-white placeholder-slate-500 focus:outline-none';
-    kgInput.placeholder = prevWeight !== null ? `Lần trước: ${prevWeight}kg` : 'Nhập kg...';
+    kgInput.placeholder = prevWeight !== null ? `Lần trước: ${prevWeight}` : 'Nhập số...';
     if (savedWeight !== null) {
       kgInput.value = String(savedWeight);
     }
@@ -2508,7 +2512,7 @@ function createTaskCardElement(task, isCompleted, options = {}) {
 
   // Action Buttons Group (Về hôm nay / Dời mai, Sửa, Xóa)
   const actionsGroup = document.createElement('div');
-  actionsGroup.className = 'flex items-center gap-1 flex-shrink-0 self-start sm:self-center';
+  actionsGroup.className = 'task-actions flex items-center gap-1 flex-shrink-0 self-start sm:self-center';
 
   if (!isCompleted) {
     const moveBtn = document.createElement('button');
@@ -2559,7 +2563,7 @@ function createTaskCardElement(task, isCompleted, options = {}) {
 
   if (canReorderDayEx) {
     const leftRail = document.createElement('div');
-    leftRail.className = 'flex flex-col items-center gap-1.5 flex-shrink-0';
+    leftRail.className = 'task-rail flex flex-col items-center gap-1.5 flex-shrink-0';
     leftRail.appendChild(checkboxWrapper);
 
     const exIdx = Number(options.gymExIndex) || 0;
@@ -2568,8 +2572,7 @@ function createTaskCardElement(task, isCompleted, options = {}) {
     const isLastEx = exIdx >= exTotal - 1;
 
     const reorderCol = document.createElement('div');
-    reorderCol.className = 'flex flex-col items-center gap-1 sm:gap-0.5 pt-1.5 sm:pt-0.5';
-    reorderCol.onclick = (e) => e.stopPropagation();
+    reorderCol.className = 'task-reorder flex flex-col items-center gap-1 sm:gap-0.5 pt-1.5 sm:pt-0.5';
 
     const gripEl = document.createElement('span');
     gripEl.className = 'hidden sm:block text-slate-600 hover:text-slate-300 cursor-grab active:cursor-grabbing p-0.5 select-none';
@@ -6544,7 +6547,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const preloadIosWidgetCode = () => {
     if (cachedIosWidgetCode) return Promise.resolve(cachedIosWidgetCode);
     if (loadingIosWidgetPromise) return loadingIosWidgetPromise;
-    loadingIosWidgetPromise = fetch('./ios-widget/ChecklistWidget.js?v=20261224_v262', { cache: 'no-store' })
+    loadingIosWidgetPromise = fetch('./ios-widget/ChecklistWidget.js?v=20261224_v263', { cache: 'no-store' })
       .then((res) => {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.text();

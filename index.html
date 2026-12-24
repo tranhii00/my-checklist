@@ -152,6 +152,24 @@
       .relative > svg.absolute.left-3 { top: 50%; transform: translateY(-50%); }
       #formAddTask:not(.is-open) .add-extra { display: none; }
 
+      /* Thẻ việc thường: gọn, chữ nằm giữa */
+      .task-card.task-simple { align-items: center; padding-block: 5px; }
+      .task-card.task-simple > .task-content { align-self: stretch; justify-content: center; }
+      .task-card.task-simple > .task-actions { align-self: center; }
+      .task-card.task-simple > .tap-expand { margin-top: 0; }
+      /* Thẻ bài tập: phần hiệp và tạ rộng hết thẻ, nút lên/xuống nằm cùng hàng với tạ */
+      .task-card.task-gym { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "tick head act" "sets sets sets" "kg kg move"; column-gap: 10px; row-gap: 6px; padding: 10px 12px; }
+      .task-card.task-gym .task-rail, .task-gym .task-content { display: contents; }
+      .task-card.task-gym .tap-expand { grid-area: tick; }
+      .task-card.task-gym .task-head { grid-area: head; }
+      .task-card.task-gym .task-actions { grid-area: act; }
+      .task-card.task-gym .task-sets { grid-area: sets; margin-top: 0; }
+      .task-card.task-gym .task-set-pills > button { flex: 1 1 70px; justify-content: center; padding-inline: 4px; }
+      .task-card.task-gym .task-weight { grid-area: kg; margin-top: 0; }
+      .task-card.task-gym .task-weight > div { flex: 1 1 150px; }
+      .task-card.task-gym .task-weight input { flex: 1 1 0; }
+      .task-card.task-gym .task-reorder { grid-area: move; flex-direction: row; padding-top: 0; }
+
       /* Bảng tính: mỗi dòng thành một thẻ */
       #sheetTableScrollWrap { max-height: none; overflow: visible; }
       #sheetTableScrollWrap table, #sheetTableBody { display: block; white-space: normal; }
@@ -1519,11 +1537,11 @@
   </footer>
 
   <!-- Zero-Knowledge E2EE Cloudflare Vault Crypto Client -->
-  <script src="vault-crypto.js?v=20261224_v262"></script>
+  <script src="vault-crypto.js?v=20261224_v263"></script>
   <!-- Gym Plan 6 Buổi LPP & 5 Buổi PPL/UL Data & Analytics Engine -->
-  <script src="gym-data.js?v=20261224_v262"></script>
+  <script src="gym-data.js?v=20261224_v263"></script>
   <!-- Main JavaScript App -->
-  <script src="app.js?v=20261224_v262"></script>
+  <script src="app.js?v=20261224_v263"></script>
 
   <!-- PWA Service Worker Registration -->
   <script>
